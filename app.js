@@ -501,6 +501,7 @@ function openNearby(screen) {
   if ($("planBtn").disabled) return;
   nearbyReturn = screen;
   $("nearbyAddress").value = "";
+  $("nearbyManual").open = false;
   $("nearbyStatus").textContent = "";
   $("nearbyResults").replaceChildren();
   $("nearbyCredit").classList.add("hidden");
@@ -537,7 +538,11 @@ async function findNearby(address) {
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) throw new Error("Invalid location");
       location = {latitude, longitude};
     } catch {
-      if (!request.signal.aborted) status.textContent = "Current location wasn’t available. Enter an address or city above.";
+      if (!request.signal.aborted) {
+        status.textContent = "Current location wasn’t available. Enter an address or city instead.";
+        $("nearbyManual").open = true;
+        $("nearbyAddress").focus();
+      }
       return;
     }
   }
@@ -564,20 +569,31 @@ async function findNearby(address) {
     $("nearbyCredit").classList.toggle("hidden", !stops.length && !area);
     for (const [index, stop] of stops.entries()) {
       const card = document.createElement("article");
-      card.className = "stop";
+      card.className = index === 0 ? "stop nearby-stop" : "stop nearby-stop nearby-stop--backup";
+      const rank = document.createElement("p");
+      rank.className = "nearby-stop-rank";
+      rank.textContent = index === 0 ? "Best nearby option" : "Backup";
+      const driveTime = document.createElement("p");
+      driveTime.className = "nearby-drive-time";
+      driveTime.textContent = `${Math.max(1, Math.ceil(stop.driveSeconds / 60))} min drive`;
       const title = document.createElement("h3");
-      title.textContent = `${Math.max(1, Math.ceil(stop.driveSeconds / 60))} min drive · ${stop.name}`;
+      title.textContent = stop.name;
       const address = document.createElement("p");
       address.className = "place";
       address.textContent = stop.address;
-      const details = document.createElement("p");
-      details.className = "meta";
-      details.textContent = (index === 0 ? "Best nearby option" : "Backup")
-        + (stop.openNow ? " · Listed open now · " : " · Hours unconfirmed · ")
-        + (stop.dogsAllowed ? "Dogs listed as allowed" : "Dog access unconfirmed")
-        + (stop.parking.length ? ` · ${stop.parking.join(", ")} listed` : " · Parking unconfirmed");
+      const details = document.createElement("ul");
+      details.className = "nearby-stop-details";
+      for (const detail of [
+        stop.openNow ? "Listed open now" : "Hours unconfirmed",
+        stop.parking.length ? `${stop.parking.join(", ")} listed` : "Parking unconfirmed",
+        stop.dogsAllowed ? "Dogs listed as allowed" : "Dog access unconfirmed"
+      ]) {
+        const item = document.createElement("li");
+        item.textContent = detail;
+        details.append(item);
+      }
       const link = document.createElement("a");
-      link.className = "recommendation-nav";
+      link.className = index === 0 ? "nearby-directions primary" : "nearby-directions";
       const maps = new URL("https://www.google.com/maps/dir/");
       maps.searchParams.set("api", "1");
       maps.searchParams.set("destination", stop.address || stop.name);
@@ -587,7 +603,7 @@ async function findNearby(address) {
       link.target = "_blank";
       link.rel = "noopener";
       link.textContent = "Get directions";
-      card.append(title, address, details, link);
+      card.append(rank, driveTime, title, address, details, link);
       card.insertAdjacentHTML("beforeend", feedbackMarkup(stop.id));
       $("nearbyResults").append(card);
     }

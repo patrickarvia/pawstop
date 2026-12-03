@@ -58,14 +58,18 @@
       <span class="version">BETA</span>
     </header>
 
-    <p class="eyebrow">ROAD TRIPS, BUILT AROUND YOUR DOG</p>
-    <h1>Better stops.<br>Happier dogs.</h1>
-    <p class="lede">Build a dog-friendly break plan around the route you're already driving.</p>
+    <div class="home-intro">
+      <h1>Better stops.<br>Happier dogs.</h1>
+      <p class="lede">Plan breaks for your dog along the route you’re already driving.</p>
+    </div>
 
-    <div class="stop-actions"><button id="homeUrgent" type="button">Urgent stop nearby</button></div>
+    <div class="home-actions" aria-label="Choose how to find a stop">
+      <a class="home-action home-action--plan" href="#trip-form">Plan a trip<span>Find breaks along your route</span></a>
+      <button class="home-action" id="homeUrgent" type="button">Urgent stop<span>Find a place nearby</span></button>
+    </div>
 
-    <div class="card form-card">
-      <div class="section-label">TRIP</div>
+    <div class="card form-card trip-form" id="trip-form" tabindex="-1">
+      <h2>Your route</h2>
       <label class="location-label" for="from">From</label>
       <div class="location-field">
         <input id="from" value="Jersey City, NJ">
@@ -79,13 +83,6 @@
         <button id="clear-to" class="clear-location" type="button" aria-label="Clear destination" hidden>×</button>
       </div>
 
-      <div class="section-label">DOG PROFILE</div>
-      <div class="two">
-        <label>Dog's name<input id="dog" value="Conan"></label>
-        <label>Life stage
-          <select id="age"><option selected>Puppy</option><option>Adult</option><option>Senior</option></select>
-        </label>
-      </div>
       <div class="two">
         <label>Break every
           <select id="break"><option value="0.5">30 minutes</option><option value="1">1 hour</option><option value="2">2 hours</option><option value="2.5" selected>2.5 hours</option><option value="3">3 hours</option></select>
@@ -95,16 +92,26 @@
         </label>
       </div>
 
-      <div class="section-label">PRIORITIZE</div>
-      <div class="chips" id="preferenceChips">
-        <button type="button" class="chip active" data-pref="grass">Large grass</button>
-        <button type="button" class="chip active" data-pref="traffic">Low dog traffic</button>
-        <button type="button" class="chip active" data-pref="restrooms">Restrooms</button>
-        <button type="button" class="chip active" data-pref="detour">Minimal detours</button>
-        <button type="button" class="chip" data-pref="fenced">Fenced space</button>
-        <button type="button" class="chip" data-pref="lighting">Good lighting</button>
-      </div>
-      <label class="check"><input id="avoidRelief" type="checkbox" checked> Avoid dedicated dog-relief areas when possible</label>
+      <details class="trip-options">
+        <summary>More options</summary>
+        <h3>Dog profile</h3>
+        <div class="two">
+          <label>Dog's name<input id="dog" value="Conan"></label>
+          <label>Life stage
+            <select id="age"><option selected>Puppy</option><option>Adult</option><option>Senior</option></select>
+          </label>
+        </div>
+        <h3>Stop preferences</h3>
+        <div class="chips" id="preferenceChips">
+          <button type="button" class="chip active" data-pref="grass">Large grass</button>
+          <button type="button" class="chip active" data-pref="traffic">Low dog traffic</button>
+          <button type="button" class="chip active" data-pref="restrooms">Restrooms</button>
+          <button type="button" class="chip active" data-pref="detour">Minimal detours</button>
+          <button type="button" class="chip" data-pref="fenced">Fenced space</button>
+          <button type="button" class="chip" data-pref="lighting">Good lighting</button>
+        </div>
+        <label class="check"><input id="avoidRelief" type="checkbox" checked> Avoid dedicated dog-relief areas when possible</label>
+      </details>
       <p id="planStatus" class="meta" role="status" aria-live="polite"></p>
       <p id="planError" class="urgent-status warning hidden" role="alert"></p>
       <button id="planBtn" class="primary">Build my Pawstop route →</button>
@@ -155,15 +162,21 @@
       <button class="back" id="nearbyBack" type="button" aria-label="Back from urgent stop search">←</button>
       <div class="brand small"><span class="mark">P</span><span>PAWSTOP</span></div>
     </div>
-    <h2 id="nearbyTitle" tabindex="-1">Urgent stop nearby</h2>
-    <p class="lede compact">Find a place for a quick break without planning a route.</p>
-    <div class="card form-card">
+    <div class="nearby-intro">
+      <h2 id="nearbyTitle" tabindex="-1">Urgent stop</h2>
+      <p class="lede compact">Find somewhere nearby to pull over for a break.</p>
+    </div>
+    <div class="card nearby-search">
       <button id="nearbyGps" class="primary" type="button">Use my current location</button>
-      <form id="nearbyForm">
-        <label for="nearbyAddress">Or enter a street address or city and region</label>
-        <input id="nearbyAddress" maxlength="300" required>
-        <button class="primary" type="submit">Find nearby stops</button>
-      </form>
+      <details id="nearbyManual" class="trip-options">
+        <summary>Enter a location manually</summary>
+        <form id="nearbyForm">
+          <label for="nearbyAddress">Street address or city and region
+            <input id="nearbyAddress" maxlength="300" required>
+          </label>
+          <button class="primary" type="submit">Find nearby stops</button>
+        </form>
+      </details>
     </div>
     <p id="nearbyStatus" class="meta" role="status"></p>
     <span id="nearbyCredit" class="maps-credit hidden" translate="no">Google Maps</span>

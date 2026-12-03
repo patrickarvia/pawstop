@@ -188,3 +188,34 @@ html.native-app main{min-height:100vh;height:auto;overflow:visible}
   cursor: pointer;
 }
 .clear-location:focus-visible { outline: 2px solid var(--forest); outline-offset: -4px; }
+
+/* Home and Urgent Stop share the route line and the same action hierarchy. */
+.home-intro, .nearby-intro{margin:30px 0 22px}
+.home-intro h1{font-size:clamp(38px,9vw,60px);margin:0 0 12px}
+.home-intro h1::after{display:none}
+.home-intro .lede,.nearby-intro .lede{margin-bottom:0}
+.home-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.home-action{display:flex;flex-direction:column;gap:5px;align-items:flex-start;justify-content:center;min-height:76px;padding:12px;border:1px solid var(--clay);border-radius:14px;background:var(--paper);color:var(--pine);font-size:16px;font-weight:700;text-align:left;text-decoration:none;cursor:pointer}
+.home-action span{font-size:12px;font-weight:500;line-height:1.4}
+.home-action--plan{background:var(--pine);border-color:var(--pine);color:var(--paper)}
+.trip-form{scroll-margin-top:16px}
+.trip-form h2{font-size:27px;margin:0 0 18px}
+.trip-options{border-top:1px solid var(--line);margin:10px 0 14px}
+.trip-options summary{cursor:pointer;min-height:44px;padding:13px 0;font-size:14px;font-weight:650;color:var(--pine)}
+.trip-options h3{font-size:13px;margin:8px 0 14px}
+.trip-options .check{margin-bottom:0}
+.trip-options:focus-within summary:focus-visible{outline:2px solid var(--forest);outline-offset:3px}
+.nearby-search .trip-options{margin:12px 0 0}
+.nearby-search .trip-options label{margin:8px 0 12px}
+#nearbyResults:not(:empty){margin:14px 0 0 7px;padding-left:18px;border-left:2px solid var(--clay)}
+.nearby-stop{border:1px solid var(--line);border-radius:18px;padding:18px}
+.nearby-stop::before{content:"";position:absolute;width:10px;height:10px;border-radius:50%;background:var(--clay);box-shadow:0 0 0 4px var(--cream);left:-25px;top:22px}
+.nearby-stop-rank{margin:0 0 8px;color:var(--clay-ink);font-size:12px;font-weight:700}
+.nearby-drive-time{margin:0 0 10px;color:var(--pine);font:400 clamp(32px,8vw,44px)/1 Georgia,serif;letter-spacing:-.04em}
+.nearby-stop h3{font-size:19px;overflow-wrap:anywhere}
+.nearby-stop-details{display:grid;gap:5px;margin:14px 0;padding-left:18px;color:var(--forest);font-size:14px;line-height:1.45}
+.nearby-directions{display:flex;align-items:center;justify-content:center;min-height:44px;color:var(--pine);font-weight:650;text-underline-offset:3px}
+.nearby-directions.primary{color:var(--paper);text-decoration:none}
+.nearby-stop--backup{background:transparent}
+.nearby-stop--backup .nearby-drive-time{font-size:27px}
+.nearby-stop--backup .nearby-directions{justify-content:flex-start}

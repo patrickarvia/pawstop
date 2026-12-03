@@ -219,3 +219,7 @@ html.native-app main{min-height:100vh;height:auto;overflow:visible}
 .nearby-stop--backup{background:transparent}
 .nearby-stop--backup .nearby-drive-time{font-size:27px}
 .nearby-stop--backup .nearby-directions{justify-content:flex-start}
+
+.nearby-vet{border-top:1px solid var(--line);margin-top:16px}
+.nearby-vet a{display:inline-flex;align-items:center;gap:.35em;min-height:44px;color:var(--forest);font-size:14px;text-underline-offset:3px}
+.nearby-vet span{font-size:12px;color:var(--muted)}

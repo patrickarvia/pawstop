@@ -62,6 +62,8 @@
     <h1>Better stops.<br>Happier dogs.</h1>
     <p class="lede">Build a dog-friendly break plan around the route you're already driving.</p>
 
+    <div class="stop-actions"><button id="homeUrgent" type="button">Urgent stop nearby</button></div>
+
     <div class="card form-card">
       <div class="section-label">TRIP</div>
       <label class="location-label" for="from">From</label>
@@ -86,7 +88,7 @@
       </div>
       <div class="two">
         <label>Break every
-          <select id="break"><option value="2">2 hours</option><option value="2.5" selected>2.5 hours</option><option value="3">3 hours</option></select>
+          <select id="break"><option value="0.5">30 minutes</option><option value="1">1 hour</option><option value="2">2 hours</option><option value="2.5" selected>2.5 hours</option><option value="3">3 hours</option></select>
         </label>
         <label>Max detour
           <select id="detour"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="15">15 minutes</option></select>
@@ -131,10 +133,31 @@
       <div><span>MAX DETOUR</span><strong id="maxDetour"></strong></div>
     </div>
 
+    <div class="stop-actions"><button id="tripUrgent" type="button">Urgent stop nearby</button></div>
     <div class="route-line"><span class="route-dot start"></span><div></div><span class="route-dot end"></span></div>
     <p id="routeLogic" class="route-logic"></p>
     <div id="stops"></div>
 
+  </section>
+
+  <section id="nearby" class="screen hidden" aria-labelledby="nearbyTitle">
+    <div class="topbar">
+      <button class="back" id="nearbyBack" type="button" aria-label="Back from urgent stop search">←</button>
+      <div class="brand small"><span class="mark">P</span><span>PAWSTOP</span></div>
+    </div>
+    <h2 id="nearbyTitle" tabindex="-1">Urgent stop nearby</h2>
+    <p class="lede compact">Find a place for a quick break without planning a route.</p>
+    <div class="card form-card">
+      <button id="nearbyGps" class="primary" type="button">Use my current location</button>
+      <form id="nearbyForm">
+        <label for="nearbyAddress">Or enter a street address or city and region</label>
+        <input id="nearbyAddress" maxlength="300" required>
+        <button class="primary" type="submit">Find nearby stops</button>
+      </form>
+    </div>
+    <p id="nearbyStatus" class="meta" role="status"></p>
+    <span id="nearbyCredit" class="maps-credit hidden" translate="no">Google Maps</span>
+    <div id="nearbyResults"></div>
   </section>
 
   <section id="urgent" class="screen hidden">

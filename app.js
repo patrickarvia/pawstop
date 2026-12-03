@@ -46,7 +46,7 @@ function restoreNativeProfile(){
     if(!saved||typeof saved!=="object") return;
     if(typeof saved.dog==="string") $("dog").value=saved.dog;
     if(["Puppy","Adult","Senior"].includes(saved.age)) $("age").value=saved.age;
-    if(["2","2.5","3"].includes(saved.breakEvery)) $("break").value=saved.breakEvery;
+    if(Array.from($("break").options).some(option=>option.value===saved.breakEvery)) $("break").value=saved.breakEvery;
     if(["5","10","15"].includes(saved.detour)) $("detour").value=saved.detour;
     if(typeof saved.avoidRelief==="boolean") $("avoidRelief").checked=saved.avoidRelief;
     if(saved.preferences&&typeof saved.preferences==="object"){
@@ -423,6 +423,123 @@ document.querySelectorAll("[data-alt]").forEach(b=>b.onclick=()=>{
   if(b.dataset.alt==="restrooms") s=[...rs].sort((a,b)=>b.restrooms-a.restrooms||b.match-a.match)[0];
   renderUrgent(s||bestForWindow(urgentWindow));
   syncSelectionState(b.dataset.alt);
+});
+
+let nearbyReturn;
+let nearbyRequest;
+
+function openNearby(screen) {
+  if ($("planBtn").disabled) return;
+  nearbyReturn = screen;
+  $("nearbyAddress").value = "";
+  $("nearbyStatus").textContent = "";
+  $("nearbyResults").replaceChildren();
+  $("nearbyCredit").classList.add("hidden");
+  screen.classList.add("hidden");
+  $("nearby").classList.remove("hidden");
+  $("nearbyTitle").focus();
+  scrollTo(0, 0);
+}
+
+function currentPositionForNearby() {
+  const bridge = nativeBridge();
+  if (bridge?.getCurrentPosition) return bridge.getCurrentPosition();
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error("Location unavailable"));
+    navigator.geolocation.getCurrentPosition(
+      ({coords}) => resolve(coords), reject, { timeout: 10000, maximumAge: 0 }
+    );
+  });
+}
+
+async function findNearby(address) {
+  nearbyRequest?.abort();
+  const request = new AbortController();
+  nearbyRequest = request;
+  const status = $("nearbyStatus");
+  $("nearbyResults").replaceChildren();
+  $("nearbyCredit").classList.add("hidden");
+  status.textContent = address ? "Finding nearby stops…" : "Finding your current location…";
+
+  let location = {address};
+  if (!address) {
+    try {
+      const {latitude, longitude} = await currentPositionForNearby();
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) throw new Error("Invalid location");
+      location = {latitude, longitude};
+    } catch {
+      if (!request.signal.aborted) status.textContent = "Current location wasn’t available. Enter an address or city above.";
+      return;
+    }
+  }
+  if (request.signal.aborted) return;
+
+  status.textContent = "Finding nearby stops…";
+  const timeout = setTimeout(() => request.abort("timeout"), 18000);
+  try {
+    const response = await fetch(apiUrl("/api/nearby-stops"), {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(location), signal: request.signal
+    });
+    if (request.signal.aborted) return;
+    if (response.status === 422) {
+      status.textContent = "We couldn’t find that location. Try a street address or add the state or region.";
+      return;
+    }
+    if (!response.ok) throw new Error("Search failed");
+    const {stops, area} = await response.json();
+    if (request.signal.aborted) return;
+    status.textContent = stops.length
+      ? `Nearby options${area ? ` near ${area}` : ""}, ordered by distance. Check access and hours before heading over.`
+      : "No nearby options found. Try a different search location.";
+    $("nearbyCredit").classList.toggle("hidden", !stops.length && !area);
+    for (const stop of stops) {
+      const card = document.createElement("article");
+      card.className = "stop";
+      const title = document.createElement("h3");
+      title.textContent = stop.name;
+      const address = document.createElement("p");
+      address.className = "place";
+      address.textContent = stop.address;
+      const details = document.createElement("p");
+      details.className = "meta";
+      details.textContent = (stop.dogsAllowed ? "Dogs listed as allowed" : "Dog access unconfirmed")
+        + (stop.hasParking ? " · Parking listed" : " · Parking unconfirmed");
+      const link = document.createElement("a");
+      link.className = "recommendation-nav";
+      const maps = new URL("https://www.google.com/maps/search/");
+      maps.searchParams.set("api", "1");
+      maps.searchParams.set("query", stop.address || stop.name);
+      maps.searchParams.set("query_place_id", stop.id);
+      link.href = maps.href;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "Open in Google Maps";
+      card.append(title, address, details, link);
+      $("nearbyResults").append(card);
+    }
+  } catch {
+    if (nearbyRequest === request && (!request.signal.aborted || request.signal.reason === "timeout")) {
+      status.textContent = "Nearby stops couldn’t load. Try again or use a different location.";
+    }
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+$("homeUrgent")?.addEventListener("click", () => openNearby($("planner")));
+$("tripUrgent")?.addEventListener("click", () => openNearby($("route")));
+$("nearbyGps")?.addEventListener("click", () => findNearby());
+$("nearbyForm")?.addEventListener("submit", event => {
+  event.preventDefault();
+  const address = $("nearbyAddress").value.trim();
+  if (address) findNearby(address);
+});
+$("nearbyBack")?.addEventListener("click", () => {
+  nearbyRequest?.abort();
+  $("nearby").classList.add("hidden");
+  nearbyReturn.classList.remove("hidden");
+  $(nearbyReturn.id === "route" ? "tripUrgent" : "homeUrgent").focus();
 });
 
 // Keep selected place IDs separate from editable text so edits cannot route to a stale selection.

@@ -139,7 +139,8 @@ test('route intro describes real ranking and preserves the dynamic dog name',()=
 test('real route markup has no demo action or curated-demo copy',()=>{
   const html=fs.readFileSync(require.resolve('../index.html'),'utf8');
   const route=html.split('<section id="route"')[1].split('</section>')[0];
-  assert.doesNotMatch(route,/urgent|demo|needStop|needText|curated/i);
+  assert.match(route, /id="tripUrgent"/);
+  assert.doesNotMatch(route,/demo|needStop|needText|curated/i);
   const app=fs.readFileSync(require.resolve('../app.js'),'utf8');
   assert.doesNotMatch(app,/urgentOrigin|needStop|needText/);
 });

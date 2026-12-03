@@ -21,6 +21,8 @@ function apiUrl(path){return isNativeApp()?NATIVE_API_ORIGIN+path:path}
 let preferences={grass:true,traffic:true,restrooms:true,detour:true,fenced:false,lighting:false};
 let routePlan=null;
 let routeInputs=null;
+let activeTripRequest=null;
+let skippedPlaceIds=[];
 let currentOriginCoordinates=null;
 let locationRevision=0;
 let lifeStage="Puppy", cadenceMinutes=150;
@@ -276,12 +278,72 @@ function renderRecommendation({targetMinutes,stop},index){
     ${dogAccess?`<p class="dog-access">${dogAccess}</p>`:""}
     ${website?`<a class="source-link place-website" href="${escapeHtml(website)}" target="_blank" rel="noopener">Place website ↗</a>`:""}
     ${navigation?`<div class="stop-actions"><a class="recommendation-nav" href="${escapeHtml(navigation)}" target="_blank" rel="noopener">Open in Google Maps</a></div>`:""}
+    ${feedbackMarkup(stop.provenance?.placeId, index)}
   </article>`;
 }
+const FEEDBACK_KEY = "pawstop.stopFeedback.v2";
+const FEEDBACK_REASONS = ["Closed", "No parking", "Dogs weren’t allowed", "Other"];
+function savedFeedback() {
+  try { return new Map(JSON.parse(localStorage.getItem(FEEDBACK_KEY) || "[]")); }
+  catch { return new Map(); }
+}
+
+function avoidedPlaces(extra = []) {
+  const negative = [...savedFeedback()].filter(([, answer]) => !answer.again).map(([id]) => id);
+  return [...new Set([...extra, ...negative])].slice(0, 50);
+}
+
+function feedbackMarkup(placeId, plannedIndex) {
+  if (!placeId) return "";
+  const saved = savedFeedback().get(placeId);
+  return `<details class="why"><summary>After your stop</summary>
+    <form data-stop-feedback="${plannedIndex === undefined ? escapeHtml(placeId) : `planned:${plannedIndex}`}">
+      <p>Would you stop here again?</p>
+      <div class="stop-actions">
+        <button type="submit" value="yes">Yes</button>
+        <button type="button" data-feedback-no>No</button>
+      </div>
+      <div class="stop-actions hidden" data-feedback-reasons>
+        ${FEEDBACK_REASONS.map((reason, index) => `<button type="submit" value="${index}">${reason}</button>`).join("")}
+      </div>
+      <p class="meta" role="status">${saved ? (saved.again ? "Saved on this device · Yes" : `Saved on this device · ${escapeHtml(saved.reason)}`) : ""}</p>
+    </form></details>`;
+}
+
+document.addEventListener?.("click", event => {
+  const form = event.target.closest("[data-feedback-no]")?.form;
+  form?.querySelector("[data-feedback-reasons]").classList.remove("hidden");
+});
+document.addEventListener?.("submit", event => {
+  const form = event.target.closest("[data-stop-feedback]");
+  if (!form) return;
+  event.preventDefault();
+  const value = event.submitter?.value;
+  const again = value === "yes";
+  const reason = FEEDBACK_REASONS[value];
+  if (!again && !reason) return;
+  const feedback = savedFeedback();
+  const key = form.dataset.stopFeedback;
+  const placeId = key.startsWith("planned:")
+    ? routePlan?.recommendations[Number(key.slice(8))]?.stop?.provenance?.placeId : key;
+  if (!placeId) return;
+  feedback.delete(placeId);
+  feedback.set(placeId, { again, ...(reason ? {reason} : {}) });
+  const status = form.querySelector("[role=status]");
+  try {
+    localStorage.setItem(FEEDBACK_KEY, JSON.stringify([...feedback].slice(-200)));
+    status.textContent = `Saved on this device · ${again ? "Yes" : reason}`;
+    form.querySelector("[data-feedback-reasons]").classList.add("hidden");
+  } catch {
+    status.textContent = "Feedback couldn’t be saved on this device.";
+  }
+});
+
 function renderStops(){
   const route=routePlan.route;
   $("routeMetrics").textContent=`${formatMinutes(route.durationMinutes)} driving · ${(route.distanceMeters/1609.344).toLocaleString(undefined,{maximumFractionDigits:0})} miles · Traffic not included`;
   $("routeLogic").textContent="Pawstop looks for real stops near each planned break, then weighs timing, detour, and the preferences it can verify. If no strong option is found, Pawstop leaves that break open rather than forcing a poor match.";
+  if ($("skipStop")) $("skipStop").disabled=!routePlan.recommendations.some(({stop})=>stop?.provenance?.placeId);
   $("stops").innerHTML=routePlan.recommendations.map(renderRecommendation).join("")||'<article class="stop"><h3>No planned breaks before arrival</h3><p class="meta">This route is within your selected break cadence. Stop whenever your dog needs a break.</p></article>';
 }
 
@@ -299,6 +361,17 @@ const routeErrors={
   PROVIDER_ERROR:"We couldn't load your route right now. Please try again shortly.",
   RATE_LIMITED:"Route planning is busy right now. Please try again shortly."
 };
+async function requestRoute(request) {
+  const response=await fetch(apiUrl("/api/plan-route"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal:AbortSignal.timeout(20000)});
+  const data=await response.json();
+  if(!response.ok) throw new Error(Object.hasOwn(routeErrors,data?.error?.code)?data.error.code:"PROVIDER_ERROR");
+  if(!data?.route||!Number.isFinite(data.route.durationMinutes)||data.route.durationMinutes<=0
+    ||!Number.isFinite(data.route.distanceMeters)||data.route.distanceMeters<=0
+    ||!Array.isArray(data.breakTargetsMinutes)||!data.breakTargetsMinutes.every((t,i,all)=>Number.isFinite(t)&&t>0&&t<data.route.durationMinutes&&(i===0||t>all[i-1]))
+    ||!Array.isArray(data.recommendations)||data.recommendations.length!==data.breakTargetsMinutes.length
+    ||!data.recommendations.every((r,i)=>r&&r.targetMinutes===data.breakTargetsMinutes[i]&&Object.hasOwn(r,"stop"))) throw new Error("PROVIDER_ERROR");
+  return data;
+}
 $("planBtn").onclick=async()=>{
   if($("planBtn").disabled) return;
   const request={
@@ -307,6 +380,7 @@ $("planBtn").onclick=async()=>{
     ...(currentOriginCoordinates?{originCoordinates:currentOriginCoordinates}:{}),
     dogName:$("dog").value.trim()||"Your dog",lifeStage:$("age").value.toLowerCase(),
     breakCadenceMinutes:Number($("break").value)*60,maxDetourMinutes:Number($("detour").value),
+    avoidPlaceIds: avoidedPlaces(),
     preferences:{largeGrass:preferences.grass,lowDogTraffic:preferences.traffic,restrooms:preferences.restrooms,
       minimalDetours:preferences.detour,fencedSpace:preferences.fenced,goodLighting:preferences.lighting,
       avoidDedicatedReliefAreas:$("avoidRelief").checked}
@@ -319,14 +393,9 @@ $("planBtn").onclick=async()=>{
   $("planError").classList.add("hidden");
   $("planStatus").textContent="Finding your driving route…";
   try{
-    const response=await fetch(apiUrl("/api/plan-route"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal:AbortSignal.timeout(20000)});
-    const data=await response.json();
-    if(!response.ok) throw new Error(Object.hasOwn(routeErrors,data?.error?.code)?data.error.code:"PROVIDER_ERROR");
-    if(!data?.route||!Number.isFinite(data.route.durationMinutes)||data.route.durationMinutes<=0
-      ||!Number.isFinite(data.route.distanceMeters)||data.route.distanceMeters<=0
-      ||!Array.isArray(data.breakTargetsMinutes)||!data.breakTargetsMinutes.every((t,i,all)=>Number.isFinite(t)&&t>0&&t<data.route.durationMinutes&&(i===0||t>all[i-1]))
-      ||!Array.isArray(data.recommendations)||data.recommendations.length!==data.breakTargetsMinutes.length
-      ||!data.recommendations.every((r,i)=>r&&r.targetMinutes===data.breakTargetsMinutes[i]&&Object.hasOwn(r,"stop"))) throw new Error("PROVIDER_ERROR");
+    const data=await requestRoute(request);
+    activeTripRequest=request;
+    skippedPlaceIds=[];
     routePlan=data;
     routeInputs={origin:request.originCoordinates?`${request.originCoordinates.latitude},${request.originCoordinates.longitude}`:request.origin,destination:request.destination,originPlaceId:request.originPlaceId,destinationPlaceId:request.destinationPlaceId};
     dogName=request.dogName;avoidRelief=request.preferences.avoidDedicatedReliefAreas;
@@ -349,7 +418,7 @@ $("planBtn").onclick=async()=>{
     $("planner").setAttribute("aria-busy","false");$("planStatus").textContent="";
   }
 };
-$("backBtn").onclick=()=>{$("route").classList.add("hidden");$("planner").classList.remove("hidden");scrollTo(0,0)};
+$("backBtn").onclick=()=>{replanRevision++; endReplan();$("route").classList.add("hidden");$("planner").classList.remove("hidden");scrollTo(0,0)};
 if($("shareRoute")) $("shareRoute").onclick=async()=>{
   const bridge=nativeBridge();
   if(!bridge?.shareRoute||!routePlan) return;
@@ -479,7 +548,7 @@ async function findNearby(address) {
   try {
     const response = await fetch(apiUrl("/api/nearby-stops"), {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(location), signal: request.signal
+      body: JSON.stringify({...location, avoidPlaceIds: avoidedPlaces()}), signal: request.signal
     });
     if (request.signal.aborted) return;
     if (response.status === 422) {
@@ -490,32 +559,36 @@ async function findNearby(address) {
     const {stops, area} = await response.json();
     if (request.signal.aborted) return;
     status.textContent = stops.length
-      ? `Nearby options${area ? ` near ${area}` : ""}, ordered by distance. Check access and hours before heading over.`
+      ? `Nearby options${area ? ` near ${area}` : ""}, ordered by estimated drive time. Check access and hours before heading over.`
       : "No nearby options found. Try a different search location.";
     $("nearbyCredit").classList.toggle("hidden", !stops.length && !area);
-    for (const stop of stops) {
+    for (const [index, stop] of stops.entries()) {
       const card = document.createElement("article");
       card.className = "stop";
       const title = document.createElement("h3");
-      title.textContent = stop.name;
+      title.textContent = `${Math.max(1, Math.ceil(stop.driveSeconds / 60))} min drive · ${stop.name}`;
       const address = document.createElement("p");
       address.className = "place";
       address.textContent = stop.address;
       const details = document.createElement("p");
       details.className = "meta";
-      details.textContent = (stop.dogsAllowed ? "Dogs listed as allowed" : "Dog access unconfirmed")
-        + (stop.hasParking ? " · Parking listed" : " · Parking unconfirmed");
+      details.textContent = (index === 0 ? "Best nearby option" : "Backup")
+        + (stop.openNow ? " · Listed open now · " : " · Hours unconfirmed · ")
+        + (stop.dogsAllowed ? "Dogs listed as allowed" : "Dog access unconfirmed")
+        + (stop.parking.length ? ` · ${stop.parking.join(", ")} listed` : " · Parking unconfirmed");
       const link = document.createElement("a");
       link.className = "recommendation-nav";
-      const maps = new URL("https://www.google.com/maps/search/");
+      const maps = new URL("https://www.google.com/maps/dir/");
       maps.searchParams.set("api", "1");
-      maps.searchParams.set("query", stop.address || stop.name);
-      maps.searchParams.set("query_place_id", stop.id);
+      maps.searchParams.set("destination", stop.address || stop.name);
+      maps.searchParams.set("destination_place_id", stop.id);
+      maps.searchParams.set("travelmode", "driving");
       link.href = maps.href;
       link.target = "_blank";
       link.rel = "noopener";
-      link.textContent = "Open in Google Maps";
+      link.textContent = "Get directions";
       card.append(title, address, details, link);
+      card.insertAdjacentHTML("beforeend", feedbackMarkup(stop.id));
       $("nearbyResults").append(card);
     }
   } catch {
@@ -540,6 +613,86 @@ $("nearbyBack")?.addEventListener("click", () => {
   $("nearby").classList.add("hidden");
   nearbyReturn.classList.remove("hidden");
   $(nearbyReturn.id === "route" ? "tripUrgent" : "homeUrgent").focus();
+});
+
+let replanRevision = 0;
+let replanAction;
+let replanning = false;
+
+function endReplan() {
+  replanning = false;
+  if (!$("replanForm")) return;
+  $("stopSooner").disabled = false;
+  $("skipStop").disabled = !routePlan?.recommendations.some(({stop}) => stop?.provenance?.placeId);
+  $("replanForm").classList.add("hidden");
+  $("replanStatus").textContent = "";
+}
+
+async function reviseTrip(location, revision) {
+  const next = routePlan.recommendations.find(({stop}) => stop?.provenance?.placeId)?.stop;
+  const skipping = replanAction === "skip";
+  const excluded = skipping && next ? [...skippedPlaceIds, next.provenance.placeId] : skippedPlaceIds;
+  const request = {
+    ...activeTripRequest,
+    origin: location.address || "Current location", originPlaceId: undefined,
+    originCoordinates: location.coordinates,
+    firstBreakMinutes: skipping ? activeTripRequest.breakCadenceMinutes : 15,
+    avoidPlaceIds: avoidedPlaces(excluded)
+  };
+  $("replanForm").classList.add("hidden");
+  $("replanStatus").textContent = "Updating remaining breaks…";
+  try {
+    const plan = await requestRoute(request);
+    if (revision !== replanRevision) return;
+    routePlan = plan;
+    skippedPlaceIds = excluded;
+    routeInputs.origin = location.coordinates
+      ? `${location.coordinates.latitude},${location.coordinates.longitude}` : request.origin;
+    routeInputs.originPlaceId = undefined;
+    $("routeFrom").textContent = request.origin;
+    renderStops();
+    endReplan();
+    $("replanStatus").textContent = skipping ? "Stop skipped. Remaining breaks updated."
+      : "Remaining breaks updated. First break targeted in 15 minutes, if still driving.";
+  } catch (error) {
+    if (revision !== replanRevision) return;
+    endReplan();
+    $("replanStatus").textContent = routeErrors[error.message] || routeErrors.PROVIDER_ERROR;
+    $("replanForm").classList.remove("hidden");
+  }
+}
+
+async function startReplan(action) {
+  if (!activeTripRequest || replanning) return;
+  replanAction = action;
+  replanning = true;
+  $("stopSooner").disabled = $("skipStop").disabled = true;
+  $("replanForm").classList.add("hidden");
+  $("replanAddress").value = "";
+  $("replanStatus").textContent = "Finding your current location…";
+  const revision = ++replanRevision;
+  try {
+    const {latitude, longitude} = await currentPositionForNearby();
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) throw new Error("Invalid location");
+    if (revision === replanRevision) await reviseTrip({ coordinates: {latitude, longitude} }, revision);
+  } catch {
+    if (revision !== replanRevision) return;
+    endReplan();
+    $("replanStatus").textContent = "Current location wasn’t available. Enter your location to update the trip.";
+    $("replanForm").classList.remove("hidden");
+    $("replanAddress").focus();
+  }
+}
+
+$("stopSooner")?.addEventListener("click", () => startReplan("sooner"));
+$("skipStop")?.addEventListener("click", () => startReplan("skip"));
+$("replanForm")?.addEventListener("submit", event => {
+  event.preventDefault();
+  const address = $("replanAddress").value.trim();
+  if (!address || replanning) return;
+  replanning = true;
+  $("stopSooner").disabled = $("skipStop").disabled = true;
+  reviseTrip({address}, ++replanRevision);
 });
 
 // Keep selected place IDs separate from editable text so edits cannot route to a stale selection.

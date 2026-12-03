@@ -1,5 +1,11 @@
 const NATIVE_ORIGINS = new Set(['capacitor://localhost', 'http://localhost']);
 const TYPES = ['park', 'dog_park', 'national_park', 'state_park', 'rest_stop'];
+const PARKING_LABELS = {
+  freeParkingLot: 'Free parking lot', paidParkingLot: 'Paid parking lot',
+  freeStreetParking: 'Free street parking', paidStreetParking: 'Paid street parking',
+  freeGarageParking: 'Free parking garage', paidGarageParking: 'Paid parking garage',
+  valetParking: 'Valet parking'
+};
 const FIELDS = ['id', 'displayName', 'formattedAddress', 'businessStatus',
   'currentOpeningHours.openNow', 'dogsAllowed', 'parkingOptions'];
 
@@ -23,7 +29,7 @@ async function geocode(address, key, signal) {
   return validCoordinates(center) ? { center, area: match.formatted_address } : null;
 }
 
-async function nearby(center, radius, key, signal) {
+async function nearby(center, radius, key, signal, avoid) {
   const response = await fetch('https://places.googleapis.com/v1/places:searchNearby', {
     method: 'POST', signal,
     headers: {
@@ -38,15 +44,41 @@ async function nearby(center, radius, key, signal) {
   });
   if (!response.ok) throw new Error('Nearby search failed');
   const { places = [] } = await response.json();
-  return places.filter(place => place.id && place.displayName?.text
+  return places.filter(place => place.id && !avoid.includes(place.id) && place.displayName?.text
     && (!place.businessStatus || place.businessStatus === 'OPERATIONAL')
     && place.currentOpeningHours?.openNow !== false && place.dogsAllowed !== false)
-    .slice(0, 5)
+    .slice(0, 8)
     .map(place => ({
       id: place.id, name: place.displayName.text, address: place.formattedAddress || '',
       dogsAllowed: place.dogsAllowed === true,
-      hasParking: Object.values(place.parkingOptions || {}).some(value => value === true)
+      openNow: place.currentOpeningHours?.openNow === true,
+      parking: Object.entries(PARKING_LABELS).filter(([key]) => place.parkingOptions?.[key] === true).map(([, label]) => label)
     }));
+}
+
+async function rankByDriveTime(center, stops, key, signal) {
+  if (!stops.length) return [];
+  const response = await fetch('https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix', {
+    method: 'POST', signal,
+    headers: {
+      'Content-Type': 'application/json', 'X-Goog-Api-Key': key,
+      'X-Goog-FieldMask': 'destinationIndex,status,condition,duration'
+    },
+    body: JSON.stringify({
+      origins: [{ waypoint: { location: { latLng: center } } }],
+      destinations: stops.map(stop => ({ waypoint: { placeId: stop.id } })),
+      travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE'
+    })
+  });
+  if (!response.ok) throw new Error('Driving estimates unavailable');
+  const routes = await response.json();
+  if (!Array.isArray(routes)) throw new Error('Invalid driving estimates');
+  return routes.flatMap(route => {
+    const stop = stops[route.destinationIndex ?? 0];
+    if (!stop || route.status?.code || route.condition !== 'ROUTE_EXISTS'
+      || !/^\d+(?:\.\d+)?s$/.test(route.duration)) return [];
+    return [{ ...stop, driveSeconds: Number(route.duration.slice(0, -1)) }];
+  }).sort((a, b) => a.driveSeconds - b.driveSeconds).slice(0, 2);
 }
 
 module.exports = async function handler(req, res) {
@@ -77,8 +109,13 @@ module.exports = async function handler(req, res) {
       ? { center: { latitude: input.latitude, longitude: input.longitude }, area: null }
       : await geocode(address, key, signal);
     if (!location) return res.status(422).end();
-    let stops = await nearby(location.center, 5000, key, signal);
-    if (!stops.length) stops = await nearby(location.center, 30000, key, signal);
+    const avoid = Array.isArray(input.avoidPlaceIds) ? input.avoidPlaceIds.slice(0, 50) : [];
+    let stops = await rankByDriveTime(location.center, await nearby(location.center, 5000, key, signal, avoid), key, signal);
+    if (stops.length < 2) {
+      const wider = await nearby(location.center, 30000, key, signal, [...avoid, ...stops.map(stop => stop.id)]);
+      const backups = await rankByDriveTime(location.center, wider, key, signal);
+      stops = [...stops, ...backups].sort((a, b) => a.driveSeconds - b.driveSeconds).slice(0, 2);
+    }
     return res.status(200).json({ stops, area: location.area });
   } catch {
     return res.status(502).end();

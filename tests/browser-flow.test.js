@@ -5,7 +5,7 @@ const fs = require('node:fs');
 // Minimal DOM harness exercises the real event handlers without dependencies or live requests.
 function browser(fetch){
   const elements=new Map();
-  function element(id){if(!elements.has(id)){const classes=new Set(['route','urgent','planError'].includes(id)?['hidden']:[]);elements.set(id,{value:'',textContent:'',innerHTML:'',disabled:false,dataset:{},append(){},after(){},replaceChildren(){},removeAttribute(){},addEventListener(){},parentElement:{after(){}},setAttribute(){},classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle(x,on){if(on??!classes.has(x))classes.add(x);else classes.delete(x)}}});}return elements.get(id);}
+  function element(id){if(!elements.has(id)){const classes=new Set(['route','urgent','planError'].includes(id)?['hidden']:[]);elements.set(id,{value:'',textContent:'',innerHTML:'',disabled:false,dataset:{},append(){},after(){},replaceChildren(){},removeAttribute(){},addEventListener(type, handler){this.events[type]=handler},events:{},focus(){},parentElement:{after(){}},setAttribute(){},classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle(x,on){if(on??!classes.has(x))classes.add(x);else classes.delete(x)}}});}return elements.get(id);}
   const chips=['grass','traffic','restrooms','detour','fenced','lighting'].map(pref=>({...element('chip'+pref),dataset:{pref}}));
   chips.slice(0,4).forEach(chip=>chip.classList.add('active'));
   const pills=['15','30','60'].map(window=>({...element('pill'+window),dataset:{window}}));
@@ -13,7 +13,7 @@ function browser(fetch){
   for(const [id,value] of Object.entries({from:'New York, NY',to:'Boston, MA',dog:'Conan',age:'Puppy',break:'2.5',detour:'10'}))element(id).value=value;
   element('avoidRelief').checked=true;
   let navigation;
-  const context=vm.createContext({document:{createElement:()=>element(`generated-${elements.size}`),getElementById:element,querySelectorAll:s=>s==='.chip'?chips:s==='.time-pill'?pills:s==='[data-alt]'?alternatives:[]},window:{open:url=>navigation=url},fetch,URL,AbortSignal,scrollTo(){}});
+  const context=vm.createContext({document:{createElement:()=>element(`generated-${elements.size}`),getElementById:element,querySelectorAll:s=>s==='.chip'?chips:s==='.time-pill'?pills:s==='[data-alt]'?alternatives:[]},window:{open:url=>navigation=url,PawstopNative:{getCurrentPosition:async()=>({latitude:40.72,longitude:-74.07})}},fetch,URL,AbortSignal,scrollTo(){}});
   vm.runInContext(fs.readFileSync(require.resolve('../app.js'),'utf8'),context);
   return {element,pills,alternatives,chips,read:expression=>vm.runInContext(expression,context),navigation:()=>navigation};
 }
@@ -515,4 +515,29 @@ test('direct iOS location bridge requests foreground permission and one location
   assert.match(configure,/locationManagerDidChangeAuthorization[\s\S]*case \.authorizedWhenInUse, \.authorizedAlways:\s+requestLocation\(manager\)/);
   assert.doesNotMatch(configure,/CLLocationUpdate\.liveUpdates|CLServiceSession\(/);
   assert.match(bridge,/withTimeout\(directCoreLocationPosition\(\), 60000, 'PAWSTOP_NATIVE_BRIDGE_TIMEOUT'\)/);
+});
+
+test('replanning uses current coordinates, preserves cadence, and excludes the skipped stop', async()=>{
+  const requests=[];
+  const b=browser(async(url, init)=>{
+    assert.equal(url, '/api/plan-route');
+    const request=JSON.parse(init.body);
+    requests.push(request);
+    const target=request.firstBreakMinutes ?? request.breakCadenceMinutes;
+    return {ok:true,json:async()=>({
+      route:{durationMinutes:120,distanceMeters:100000},
+      breakTargetsMinutes:[target],
+      recommendations:[{targetMinutes:target,stop:normalizedStop()}]
+    })};
+  });
+  b.element('break').value='1';
+  await b.element('planBtn').onclick();
+  await b.element('stopSooner').events.click();
+  assert.equal(requests[1].firstBreakMinutes,15);
+  assert.equal(requests[1].breakCadenceMinutes,60);
+  assert.deepEqual(requests[1].originCoordinates,{latitude:40.72,longitude:-74.07});
+  await b.element('skipStop').events.click();
+  assert.equal(requests[2].firstBreakMinutes,60);
+  assert.deepEqual(requests[2].avoidPlaceIds,['private-place-id']);
+  assert.match(b.element('replanStatus').textContent,/Stop skipped/);
 });

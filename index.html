@@ -133,7 +133,17 @@
       <div><span>MAX DETOUR</span><strong id="maxDetour"></strong></div>
     </div>
 
-    <div class="stop-actions"><button id="tripUrgent" type="button">Urgent stop nearby</button></div>
+    <div class="stop-actions">
+      <button id="tripUrgent" type="button">Urgent stop nearby</button>
+      <button id="stopSooner" type="button">Stop sooner</button>
+      <button id="skipStop" type="button">Skip this stop</button>
+    </div>
+    <p id="replanStatus" class="meta" role="status"></p>
+    <form id="replanForm" class="card form-card hidden">
+      <label for="replanAddress">Where are you now?</label>
+      <input id="replanAddress" maxlength="300" required>
+      <button class="primary" type="submit">Update remaining breaks</button>
+    </form>
     <div class="route-line"><span class="route-dot start"></span><div></div><span class="route-dot end"></span></div>
     <p id="routeLogic" class="route-logic"></p>
     <div id="stops"></div>

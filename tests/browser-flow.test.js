@@ -361,7 +361,7 @@ test('native app UI and behavior hooks stay isolated from the web surface',()=>{
   const css=fs.readFileSync(require.resolve('../style.css'),'utf8');
   const app=fs.readFileSync(require.resolve('../app.js'),'utf8');
   assert.match(html,/id="useLocation" class="native-only native-action"/);
-  assert.match(html,/id="shareRoute" class="native-only native-share"/);
+  assert.match(html,/id="shareRoute" class="native-share"/);
   assert.match(css,/\.native-only\{display:none!important\}/);
   assert.match(css,/\.native-app \.native-only\{display:inline-flex!important\}/);
   assert.match(app,/currentOriginCoordinates/);
@@ -566,4 +566,25 @@ test('a saved planned stop stores just its place ID and can be removed from Save
   click({dataset:{saveStop:'saved:0'}});
   assert.deepEqual(JSON.parse(b.storage.get('pawstop.savedStops.v2')),[]);
   assert.match(b.element('savedStops').innerHTML,/No saved stops yet/);
+});
+
+test('shared routes include usable stop links and omit the current GPS origin', async()=>{
+  const b=await planned([{targetMinutes:150,stop:normalizedStop()}]);
+  const message=b.read('routeShareMessage(routePlan, "Current location", "Boston, MA")');
+  assert.match(message,/Trip to Boston, MA/);
+  assert.match(message,/Riverside Meadow/);
+  assert.match(message,/waypoint_place_ids=private-place-id/);
+  assert.match(message,/destination_place_id=private-place-id/);
+  assert.doesNotMatch(message,/origin=|Current location/);
+});
+
+test('check-in controls open an editable message for the selected stop', async()=>{
+  const b=await planned([{targetMinutes:150,stop:normalizedStop()}]);
+  b.element('tripShare').showModal=()=>{};
+  const button={dataset:{checkIn:'planned:0'}};
+  for(const click of b.documentEvents.click){
+    click({target:{closest:selector=>selector==='[data-check-in]'?button:null}});
+  }
+  assert.match(b.element('tripShareText').value,/We made it to Riverside Meadow/);
+  assert.equal(b.element('tripSharePhotoLabel').classList.contains('hidden'),false);
 });

@@ -52,6 +52,20 @@
 </head>
 <body>
 <main>
+  <dialog id="tripShare" class="card trip-share" aria-labelledby="tripShareTitle">
+    <form method="dialog">
+      <button class="back" type="submit" aria-label="Close sharing">×</button>
+    </form>
+    <h2 id="tripShareTitle"></h2>
+    <label for="tripShareText">Message</label>
+    <textarea id="tripShareText" rows="7"></textarea>
+    <label id="tripSharePhotoLabel" for="tripSharePhoto">Add a photo (optional)
+      <input id="tripSharePhoto" type="file" accept="image/*">
+    </label>
+    <p id="tripShareStatus" class="meta" role="status"></p>
+    <button id="tripShareSend" class="primary" type="button">Share</button>
+    <button id="tripShareCopy" class="native-share" type="button">Copy message</button>
+  </dialog>
   <p id="saveStopStatus" class="save-stop-status" role="status"></p>
   <section id="planner" class="screen">
     <header class="brandbar">
@@ -156,7 +170,7 @@
     <div class="topbar">
       <button class="back" id="backBtn" aria-label="Back to trip planner">←</button>
       <div class="brand small"><span class="mark">P</span><span>PAWSTOP</span></div>
-      <button id="shareRoute" class="native-only native-share" type="button" aria-label="Share this Pawstop route">Share</button>
+      <button id="shareRoute" class="native-share" type="button">Share this route</button>
     </div>
 
     <p class="eyebrow">YOUR PAWSTOP ROUTE</p>

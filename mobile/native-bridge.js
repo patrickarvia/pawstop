@@ -6,6 +6,7 @@ import { Share } from '@capacitor/share';
 document.documentElement.classList.add('native-app');
 
 const PawstopLocation = registerPlugin('PawstopLocation');
+const PawstopPhotoShare = registerPlugin('PawstopPhotoShare');
 
 async function safeHaptic(run) {
   try { await run(); } catch {}
@@ -145,6 +146,16 @@ window.PawstopNative = {
   },
   error() {
     return safeHaptic(() => Haptics.notification({ type: NotificationType.Error }));
+  },
+  async shareTrip({ title, text, photo }) {
+    if (!photo) return Share.share({ title, text, dialogTitle: title });
+    const imageBase64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => resolve(String(reader.result).split(',')[1]);
+      reader.readAsDataURL(photo);
+    });
+    return PawstopPhotoShare.share({ text, imageBase64 });
   },
   shareRoute({ text, url }) {
     return Share.share({

@@ -279,6 +279,7 @@ function renderRecommendation({targetMinutes,stop},index){
     ${website?`<a class="source-link place-website" href="${escapeHtml(website)}" target="_blank" rel="noopener">Place website ↗</a>`:""}
     ${navigation?`<div class="stop-actions"><a class="recommendation-nav" href="${escapeHtml(navigation)}" target="_blank" rel="noopener">Open in Google Maps</a></div>`:""}
     ${stop.provenance?.placeId ? `<div class="stop-actions">${saveStopButton(stop.provenance.placeId, `planned:${index}`)}</div>` : ""}
+    <div class="stop-actions"><button type="button" data-check-in="planned:${index}">Share a check-in</button></div>
     ${feedbackMarkup(stop.provenance?.placeId, index)}
   </article>`;
 }
@@ -548,17 +549,103 @@ $("planBtn").onclick=async()=>{
   }
 };
 $("backBtn").onclick=()=>{replanRevision++; endReplan();$("route").classList.add("hidden");$("planner").classList.remove("hidden");scrollTo(0,0)};
-if($("shareRoute")) $("shareRoute").onclick=async()=>{
-  const bridge=nativeBridge();
-  if(!bridge?.shareRoute||!routePlan) return;
-  const selected=routePlan.recommendations.filter(r=>r.stop).length;
-  try{
-    await bridge.shareRoute({
-      text:`Pawstop planned ${selected} stop${selected===1?"":"s"} for ${$("routeFrom").textContent} → ${$("routeTo").textContent}.`,
-      url:NATIVE_API_ORIGIN
-    });
-  }catch{}
+function directionsToStop(stop) {
+  const url = new URL("https://www.google.com/maps/dir/");
+  url.searchParams.set("api", "1");
+  url.searchParams.set("destination", stop.address || stop.name);
+  const id = stop.provenance?.placeId || stop.id;
+  if (id) url.searchParams.set("destination_place_id", id);
+  url.searchParams.set("travelmode", "driving");
+  return url.href;
+}
+
+function routeShareMessage(plan, from, to) {
+  const origin = from && from !== "Current location" ? from : "";
+  const trip = origin ? `${origin} → ${to}` : `Trip to ${to}`;
+  const stops = plan.recommendations.map(({stop}) => stop).filter(validPublicStop);
+  const itinerary = stops.map(stop =>
+    `${displayStopName(stop)} · ${formatMinutes(stop.route.tripMinutes)} into the drive\n${directionsToStop(stop)}`);
+  const maps = new URL("https://www.google.com/maps/dir/");
+  maps.searchParams.set("api", "1");
+  if (origin) maps.searchParams.set("origin", origin);
+  maps.searchParams.set("destination", to);
+  maps.searchParams.set("travelmode", "driving");
+  if (stops.length && stops.length <= 3) {
+    maps.searchParams.set("waypoints", stops.map(stop => stop.address || stop.name).join("|"));
+    const ids = stops.map(stop => stop.provenance?.placeId);
+    if (ids.every(Boolean)) maps.searchParams.set("waypoint_place_ids", ids.join("|"));
+  }
+  const label = stops.length > 3 ? "Drive to destination" : "Open route";
+  return [`My Pawstop route: ${trip}`, `${label}: ${maps.href}`, ...itinerary].join("\n\n");
+}
+
+function openTripShare(title, text, withPhoto = false) {
+  $("tripShareTitle").textContent = title;
+  $("tripShareText").value = text;
+  $("tripSharePhoto").value = "";
+  $("tripSharePhotoLabel").classList.toggle("hidden", !withPhoto);
+  $("tripShareStatus").textContent = "";
+  $("tripShare").showModal();
+}
+
+$("shareRoute").onclick = () => {
+  if (!routePlan) return;
+  openTripShare("Share this route", routeShareMessage(routePlan, $("routeFrom").textContent, $("routeTo").textContent));
 };
+
+document.addEventListener?.("click", event => {
+  const trigger = event.target.closest("[data-check-in]");
+  if (!trigger) return;
+  const [source, index] = trigger.dataset.checkIn.split(":");
+  const stop = source === "planned" ? routePlan?.recommendations[index]?.stop : nearbyStops[index];
+  if (stop?.name) openTripShare("Share a check-in", `We made it to ${stop.name}! 🐾`, true);
+});
+
+$("tripShareSend")?.addEventListener("click", async () => {
+  const button = $("tripShareSend");
+  const status = $("tripShareStatus");
+  const text = $("tripShareText").value.trim();
+  const photo = $("tripSharePhoto").files?.[0];
+  if (!text) {
+    status.textContent = "Enter a message to share.";
+    return;
+  }
+  if (photo && (!photo.type.startsWith("image/") || photo.size > 12000000)) {
+    status.textContent = "Choose an image under 12 MB.";
+    return;
+  }
+  const data = {title: $("tripShareTitle").textContent, text, ...(photo ? {files: [photo]} : {})};
+  const bridge = nativeBridge();
+  button.disabled = true;
+  try {
+    if (bridge?.shareTrip) {
+      const result = await bridge.shareTrip({title: data.title, text, photo});
+      if (result?.completed === false) return;
+    }
+    else if (!photo && bridge?.shareRoute) await bridge.shareRoute({text});
+    else if (navigator.share && (!photo || navigator.canShare?.({files: [photo]}))) await navigator.share(data);
+    else {
+      status.textContent = photo ? "Copy the message and attach your photo in your messaging app." : "Copy the message to share it.";
+      return;
+    }
+    $("tripShare").close();
+  } catch (error) {
+    if (error?.name !== "AbortError") status.textContent = "Sharing didn’t open. You can copy the message instead.";
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("tripShareCopy")?.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("tripShareText").value);
+    $("tripShareStatus").textContent = $("tripSharePhoto").files?.length
+      ? "Message copied. Attach your photo when you send it." : "Message copied.";
+  } catch {
+    $("tripShareText").select();
+    $("tripShareStatus").textContent = "The message is selected and ready to copy.";
+  }
+});
 
 function urgentEta(s){return s.minutes+s.detour}
 function urgentRank(windowMins){
@@ -727,17 +814,12 @@ async function findNearby(address) {
       }
       const link = document.createElement("a");
       link.className = index === 0 ? "nearby-directions primary" : "nearby-directions";
-      const maps = new URL("https://www.google.com/maps/dir/");
-      maps.searchParams.set("api", "1");
-      maps.searchParams.set("destination", stop.address || stop.name);
-      maps.searchParams.set("destination_place_id", stop.id);
-      maps.searchParams.set("travelmode", "driving");
-      link.href = maps.href;
+      link.href = directionsToStop(stop);
       link.target = "_blank";
       link.rel = "noopener";
       link.textContent = "Get directions";
       card.append(rank, driveTime, title, address, details, link);
-      card.insertAdjacentHTML("beforeend", `<div class="stop-actions">${saveStopButton(stop.id, `nearby:${index}`)}</div>${feedbackMarkup(stop.id)}`);
+      card.insertAdjacentHTML("beforeend", `<div class="stop-actions">${saveStopButton(stop.id, `nearby:${index}`)}<button type="button" data-check-in="nearby:${index}">Share a check-in</button></div>${feedbackMarkup(stop.id)}`);
       $("nearbyResults").append(card);
     }
   } catch {

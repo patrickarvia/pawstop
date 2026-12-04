@@ -229,3 +229,8 @@ html.native-app main{min-height:100vh;height:auto;overflow:visible}
 .sample-stops{border-left:2px solid var(--clay);padding-left:12px;margin:20px 0}
 .save-stop-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .save-stop-status.save-stop-error{position:fixed;z-index:2;bottom:24px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);height:auto;margin:0;padding:12px 16px;clip-path:none;white-space:normal;background:var(--pine);color:var(--paper);border-radius:10px;font-size:14px;pointer-events:none}
+
+.trip-share{width:min(480px,calc(100% - 32px));max-height:85vh;max-height:85dvh;overflow:auto;color:var(--ink)}
+.trip-share::backdrop{background:#172c25aa}
+.trip-share textarea{display:block;width:100%;margin:6px 0 14px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);font:inherit;font-size:16px;resize:vertical}
+.trip-share .native-share{margin-top:8px}

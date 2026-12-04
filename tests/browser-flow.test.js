@@ -339,12 +339,11 @@ test('rest-area sub-facility names use the named service plaza when available',a
   assert.match(ordinaryHtml,/Willington Rest Area, I-84 Eastbound/);
 });
 
-test('route heading keeps each city-state label together on mobile',()=>{
+test('route heading groups endpoints and wraps long labels on mobile',()=>{
   const html=fs.readFileSync(require.resolve('../index.html'),'utf8');
   const css=fs.readFileSync(require.resolve('../style.css'),'utf8');
   assert.match(html,/class="route-destination"/);
-  assert.match(css,/#routeFrom,.route-destination\{white-space:nowrap\}/);
-  assert.match(css,/#route h2\{overflow-wrap:normal\}/);
+  assert.match(css,/#routeFrom,\.route-destination\{display:inline-block;max-width:100%;overflow-wrap:anywhere\}/);
 });
 
 

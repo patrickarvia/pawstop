@@ -80,7 +80,7 @@
 
     <div class="home-actions" aria-label="Choose how to find a stop">
       <a class="home-action home-action--plan" href="#trip-form">Plan a trip<span>Find breaks along your route</span></a>
-      <button class="home-action" id="homeUrgent" type="button">Urgent stop<span>Find a place nearby</span></button>
+      <button class="home-action home-action--urgent" id="homeUrgent" type="button">Urgent stop<span>Find a place nearby</span></button>
     </div>
 
     <div class="home-links">
@@ -90,17 +90,23 @@
 
     <div class="card form-card trip-form" id="trip-form" tabindex="-1">
       <h2>Your route</h2>
-      <label class="location-label" for="from">From</label>
-      <div class="location-field">
-        <input id="from" value="Jersey City, NJ">
-        <button id="clear-from" class="clear-location" type="button" aria-label="Clear starting location" hidden>×</button>
-      </div>
-      <button id="useLocation" class="native-only native-action" type="button">Use my current location</button>
-      <p id="locationStatus" class="native-only location-status" role="status" aria-live="polite"></p>
-      <label class="location-label" for="to">To</label>
-      <div class="location-field">
-        <input id="to" value="Chicago, IL">
-        <button id="clear-to" class="clear-location" type="button" aria-label="Clear destination" hidden>×</button>
+      <div class="route-endpoints">
+        <div class="route-endpoint">
+          <label class="location-label" for="from">From</label>
+          <div class="location-field">
+            <input id="from" value="Jersey City, NJ">
+            <button id="clear-from" class="clear-location" type="button" aria-label="Clear starting location" hidden>×</button>
+          </div>
+          <button id="useLocation" class="native-only native-action" type="button">Use my current location</button>
+          <p id="locationStatus" class="native-only location-status" role="status" aria-live="polite"></p>
+        </div>
+        <div class="route-endpoint">
+          <label class="location-label" for="to">To</label>
+          <div class="location-field">
+            <input id="to" value="Chicago, IL">
+            <button id="clear-to" class="clear-location" type="button" aria-label="Clear destination" hidden>×</button>
+          </div>
+        </div>
       </div>
 
       <div class="two">
@@ -184,7 +190,7 @@
       <div><span>MAX DETOUR</span><strong id="maxDetour"></strong></div>
     </div>
 
-    <div class="stop-actions">
+    <div class="stop-actions trip-controls">
       <button id="tripUrgent" type="button">Urgent stop nearby</button>
       <button id="stopSooner" type="button">Stop sooner</button>
       <button id="skipStop" type="button">Skip this stop</button>
@@ -197,7 +203,7 @@
     </form>
     <div class="route-line"><span class="route-dot start"></span><div></div><span class="route-dot end"></span></div>
     <p id="routeLogic" class="route-logic"></p>
-    <div id="stops"></div>
+    <div id="stops" class="itinerary-stops"></div>
 
   </section>
 

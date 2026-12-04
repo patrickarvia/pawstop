@@ -278,9 +278,138 @@ function renderRecommendation({targetMinutes,stop},index){
     ${dogAccess?`<p class="dog-access">${dogAccess}</p>`:""}
     ${website?`<a class="source-link place-website" href="${escapeHtml(website)}" target="_blank" rel="noopener">Place website ↗</a>`:""}
     ${navigation?`<div class="stop-actions"><a class="recommendation-nav" href="${escapeHtml(navigation)}" target="_blank" rel="noopener">Open in Google Maps</a></div>`:""}
+    ${stop.provenance?.placeId ? `<div class="stop-actions">${saveStopButton(stop.provenance.placeId, `planned:${index}`)}</div>` : ""}
     ${feedbackMarkup(stop.provenance?.placeId, index)}
   </article>`;
 }
+const SAVED_STOPS_KEY = "pawstop.savedStops.v2";
+const MAX_SAVED_STOPS = 30;
+let savedDetails = new Map();
+let savedRequest;
+
+function readSavedStops() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVED_STOPS_KEY) || "[]");
+    return Array.isArray(saved) ? saved.filter(id => typeof id === "string" && /^[A-Za-z0-9_-]{1,300}$/.test(id)).slice(0, MAX_SAVED_STOPS) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStopButton(id, source) {
+  const saved = readSavedStops().includes(id);
+  return `<button type="button" data-save-stop="${source}" aria-pressed="${saved}">${saved ? "Saved stop" : "Save this stop"}</button>`;
+}
+
+function renderSavedStops() {
+  $("savedStops").innerHTML = readSavedStops().map((id, index) => {
+    const {name = `Saved stop ${index + 1}`, address = ""} = savedDetails.get(id) || {};
+    const maps = new URL("https://www.google.com/maps/dir/");
+    maps.searchParams.set("api", "1");
+    maps.searchParams.set("destination", address || name);
+    maps.searchParams.set("destination_place_id", id);
+    maps.searchParams.set("travelmode", "driving");
+    return `<article class="stop">
+      <h3>${escapeHtml(name)}</h3>
+      ${address ? `<p class="place">${escapeHtml(address)}</p>` : ""}
+      <div class="stop-actions">
+        <a class="recommendation-nav" href="${escapeHtml(maps.href)}" target="_blank" rel="noopener">Get directions</a>
+        <button type="button" data-save-stop="saved:${index}">Remove</button>
+      </div>
+    </article>`;
+  }).join("") || '<p class="meta">No saved stops yet. Save a place from a trip or Urgent Stop to find it here later.</p>';
+}
+
+document.addEventListener?.("click", event => {
+  const button = event.target.closest("[data-save-stop]");
+  if (!button) return;
+  $("saveStopStatus").classList.remove("save-stop-error");
+  const [source, index] = button.dataset.saveStop.split(":");
+  const saved = readSavedStops();
+  const id = source === "saved" ? saved[index]
+    : source === "planned" ? routePlan?.recommendations[index]?.stop?.provenance?.placeId
+    : nearbyStops[index]?.id;
+  if (!id || !/^[A-Za-z0-9_-]{1,300}$/.test(id)) return;
+  const wasSaved = saved.includes(id);
+  if (!wasSaved && saved.length >= MAX_SAVED_STOPS) {
+    $("saveStopStatus").classList.add("save-stop-error");
+    $("saveStopStatus").textContent = "You have 30 saved stops. Remove one to save another.";
+    return;
+  }
+  const next = wasSaved ? saved.filter(item => item !== id) : [id, ...saved];
+  try {
+    localStorage.setItem(SAVED_STOPS_KEY, JSON.stringify(next));
+  } catch {
+    $("saveStopStatus").classList.add("save-stop-error");
+    $("saveStopStatus").textContent = "Saved stops are unavailable on this device.";
+    return;
+  }
+  if (source === "saved") {
+    renderSavedStops();
+    $("savedTitle").focus();
+  } else {
+    button.textContent = wasSaved ? "Save this stop" : "Saved stop";
+    button.setAttribute("aria-pressed", String(!wasSaved));
+  }
+  $("saveStopStatus").textContent = wasSaved ? "Stop removed." : "Stop saved on this device.";
+});
+
+function showHomePage(id, title) {
+  $("planner").classList.add("hidden");
+  $(id).classList.remove("hidden");
+  $(title).focus();
+  scrollTo(0, 0);
+}
+
+function returnHome(id, focus) {
+  $(id).classList.add("hidden");
+  $("planner").classList.remove("hidden");
+  $(focus).focus();
+  if (focus === "trip-form") $(focus).scrollIntoView();
+}
+
+$("sampleTrip")?.addEventListener("click", () => {
+  $("sampleStops").innerHTML = [stops[0], stops[2], stops[4]].map((stop, index) => `
+    <article class="stop recommended">
+      <p class="rec-label">BREAK ${index + 1} · ${formatMinutes(stop.tripMinutes)} INTO THE DRIVE</p>
+      <h3>${escapeHtml(stop.name)}</h3>
+      <p class="place">${escapeHtml(stop.place)} · +${stop.detour} min detour</p>
+      <p class="meta">${escapeHtml(stop.why)}</p>
+    </article>`).join("");
+  showHomePage("sample", "sampleTitle");
+});
+$("sampleBack")?.addEventListener("click", () => returnHome("sample", "sampleTrip"));
+$("samplePlan")?.addEventListener("click", () => returnHome("sample", "trip-form"));
+$("showSavedStops")?.addEventListener("click", async () => {
+  const ids = readSavedStops();
+  savedDetails = new Map();
+  renderSavedStops();
+  showHomePage("saved", "savedTitle");
+  if (!ids.length) return;
+  const request = new AbortController();
+  savedRequest = request;
+  $("savedLoadStatus").textContent = "Loading place details…";
+  try {
+    const response = await fetch(apiUrl("/api/saved-stop-details"), {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ids}), signal: request.signal
+    });
+    if (!response.ok) throw new Error("Cannot load details");
+    const {places} = await response.json();
+    if (request.signal.aborted) return;
+    savedDetails = new Map(places.map(place => [place.id, place]));
+    renderSavedStops();
+    $("savedLoadStatus").textContent = places.length < ids.length ? "Some place details are unavailable." : "";
+  } catch {
+    if (!request.signal.aborted) $("savedLoadStatus").textContent = "Place details couldn’t load.";
+  }
+});
+$("savedBack")?.addEventListener("click", () => {
+  savedRequest?.abort();
+  $("savedLoadStatus").textContent = "";
+  returnHome("saved", "showSavedStops");
+});
+
 const FEEDBACK_KEY = "pawstop.stopFeedback.v2";
 const FEEDBACK_REASONS = ["Closed", "No parking", "Dogs weren’t allowed", "Other"];
 function savedFeedback() {
@@ -495,6 +624,7 @@ document.querySelectorAll("[data-alt]").forEach(b=>b.onclick=()=>{
 });
 
 let nearbyReturn;
+let nearbyStops = [];
 let nearbyRequest;
 
 function openNearby(screen) {
@@ -503,6 +633,7 @@ function openNearby(screen) {
   $("nearbyAddress").value = "";
   $("nearbyManual").open = false;
   $("nearbyStatus").textContent = "";
+  nearbyStops = [];
   $("nearbyResults").replaceChildren();
   $("nearbyCredit").classList.add("hidden");
   screen.classList.add("hidden");
@@ -527,6 +658,7 @@ async function findNearby(address) {
   const request = new AbortController();
   nearbyRequest = request;
   const status = $("nearbyStatus");
+  nearbyStops = [];
   $("nearbyResults").replaceChildren();
   $("nearbyCredit").classList.add("hidden");
   status.textContent = address ? "Finding nearby stops…" : "Finding your current location…";
@@ -567,6 +699,7 @@ async function findNearby(address) {
       ? `Nearby options${area ? ` near ${area}` : ""}, ordered by estimated drive time. Check access and hours before heading over.`
       : "No nearby options found. Try a different search location.";
     $("nearbyCredit").classList.toggle("hidden", !stops.length && !area);
+    nearbyStops = stops;
     for (const [index, stop] of stops.entries()) {
       const card = document.createElement("article");
       card.className = index === 0 ? "stop nearby-stop" : "stop nearby-stop nearby-stop--backup";
@@ -604,7 +737,7 @@ async function findNearby(address) {
       link.rel = "noopener";
       link.textContent = "Get directions";
       card.append(rank, driveTime, title, address, details, link);
-      card.insertAdjacentHTML("beforeend", feedbackMarkup(stop.id));
+      card.insertAdjacentHTML("beforeend", `<div class="stop-actions">${saveStopButton(stop.id, `nearby:${index}`)}</div>${feedbackMarkup(stop.id)}`);
       $("nearbyResults").append(card);
     }
   } catch {

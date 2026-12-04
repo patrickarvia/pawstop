@@ -5,7 +5,9 @@ const fs = require('node:fs');
 // Minimal DOM harness exercises the real event handlers without dependencies or live requests.
 function browser(fetch){
   const elements=new Map();
-  function element(id){if(!elements.has(id)){const classes=new Set(['route','urgent','planError'].includes(id)?['hidden']:[]);elements.set(id,{value:'',textContent:'',innerHTML:'',disabled:false,dataset:{},append(){},after(){},replaceChildren(){},removeAttribute(){},addEventListener(type, handler){this.events[type]=handler},events:{},focus(){},parentElement:{after(){}},setAttribute(){},classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle(x,on){if(on??!classes.has(x))classes.add(x);else classes.delete(x)}}});}return elements.get(id);}
+  const documentEvents={};
+  const storage=new Map();
+  function element(id){if(!elements.has(id)){const classes=new Set(['route','urgent','planError','sample','saved'].includes(id)?['hidden']:[]);elements.set(id,{value:'',textContent:'',innerHTML:'',disabled:false,dataset:{},append(){},after(){},replaceChildren(){},removeAttribute(){},addEventListener(type, handler){this.events[type]=handler},events:{},focus(){},parentElement:{after(){}},setAttribute(){},classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle(x,on){if(on??!classes.has(x))classes.add(x);else classes.delete(x)}}});}return elements.get(id);}
   const chips=['grass','traffic','restrooms','detour','fenced','lighting'].map(pref=>({...element('chip'+pref),dataset:{pref}}));
   chips.slice(0,4).forEach(chip=>chip.classList.add('active'));
   const pills=['15','30','60'].map(window=>({...element('pill'+window),dataset:{window}}));
@@ -13,9 +15,9 @@ function browser(fetch){
   for(const [id,value] of Object.entries({from:'New York, NY',to:'Boston, MA',dog:'Conan',age:'Puppy',break:'2.5',detour:'10'}))element(id).value=value;
   element('avoidRelief').checked=true;
   let navigation;
-  const context=vm.createContext({document:{createElement:()=>element(`generated-${elements.size}`),getElementById:element,querySelectorAll:s=>s==='.chip'?chips:s==='.time-pill'?pills:s==='[data-alt]'?alternatives:[]},window:{open:url=>navigation=url,PawstopNative:{getCurrentPosition:async()=>({latitude:40.72,longitude:-74.07})}},fetch,URL,AbortSignal,scrollTo(){}});
+  const context=vm.createContext({document:{addEventListener(type, handler){(documentEvents[type] ??= []).push(handler)},createElement:()=>element(`generated-${elements.size}`),getElementById:element,querySelectorAll:s=>s==='.chip'?chips:s==='.time-pill'?pills:s==='[data-alt]'?alternatives:[]},window:{open:url=>navigation=url,PawstopNative:{getCurrentPosition:async()=>({latitude:40.72,longitude:-74.07})}},fetch,URL,AbortController,AbortSignal,localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},scrollTo(){}});
   vm.runInContext(fs.readFileSync(require.resolve('../app.js'),'utf8'),context);
-  return {element,pills,alternatives,chips,read:expression=>vm.runInContext(expression,context),navigation:()=>navigation};
+  return {element,documentEvents,storage,pills,alternatives,chips,read:expression=>vm.runInContext(expression,context),navigation:()=>navigation};
 }
 test('planner awaits real route, renders gaps only, and urgent demo still works',async()=>{
   let resolve,sent;const pending=new Promise(r=>resolve=r);
@@ -540,4 +542,28 @@ test('replanning uses current coordinates, preserves cadence, and excludes the s
   assert.equal(requests[2].firstBreakMinutes,60);
   assert.deepEqual(requests[2].avoidPlaceIds,['private-place-id']);
   assert.match(b.element('replanStatus').textContent,/Stop skipped/);
+});
+
+test('sample trip opens and returns to untouched planner without calling providers', ()=>{
+  const b=browser(()=>assert.fail('Sample trips must work offline'));
+  b.element('from').value='My entered origin';
+  b.element('sampleTrip').events.click();
+  assert.equal(b.element('sample').classList.contains('hidden'),false);
+  assert.match(b.element('sampleStops').innerHTML,/Mill Creek Park/);
+  b.element('sampleBack').events.click();
+  assert.equal(b.element('planner').classList.contains('hidden'),false);
+  assert.equal(b.element('from').value,'My entered origin');
+});
+
+test('a saved planned stop stores just its place ID and can be removed from Saved stops', async()=>{
+  const b=await planned([{targetMinutes:150,stop:normalizedStop()}]);
+  assert.match(b.element('stops').innerHTML,/Save this stop/);
+  const button={dataset:{saveStop:'planned:0'},setAttribute(){}};
+  const click=target=>b.documentEvents.click.forEach(handle=>handle({target:{closest:selector=>selector==='[data-save-stop]'?target:null}}));
+  click(button);
+  assert.equal(button.textContent,'Saved stop');
+  assert.deepEqual(JSON.parse(b.storage.get('pawstop.savedStops.v2')),['private-place-id']);
+  click({dataset:{saveStop:'saved:0'}});
+  assert.deepEqual(JSON.parse(b.storage.get('pawstop.savedStops.v2')),[]);
+  assert.match(b.element('savedStops').innerHTML,/No saved stops yet/);
 });

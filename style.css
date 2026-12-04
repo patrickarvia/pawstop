@@ -223,3 +223,9 @@ html.native-app main{min-height:100vh;height:auto;overflow:visible}
 .nearby-vet{border-top:1px solid var(--line);margin-top:16px}
 .nearby-vet a{display:inline-flex;align-items:center;gap:.35em;min-height:44px;color:var(--forest);font-size:14px;text-underline-offset:3px}
 .nearby-vet span{font-size:12px;color:var(--muted)}
+
+.home-links{display:flex;flex-wrap:wrap;gap:6px 18px;margin:-6px 0 12px}
+.home-links button{min-height:44px;padding:0;border:0;background:transparent;color:var(--forest);font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.sample-stops{border-left:2px solid var(--clay);padding-left:12px;margin:20px 0}
+.save-stop-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.save-stop-status.save-stop-error{position:fixed;z-index:2;bottom:24px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);height:auto;margin:0;padding:12px 16px;clip-path:none;white-space:normal;background:var(--pine);color:var(--paper);border-radius:10px;font-size:14px;pointer-events:none}

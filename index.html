@@ -52,6 +52,7 @@
 </head>
 <body>
 <main>
+  <p id="saveStopStatus" class="save-stop-status" role="status"></p>
   <section id="planner" class="screen">
     <header class="brandbar">
       <div class="brand"><span class="mark">P</span><span>PAWSTOP</span></div>
@@ -66,6 +67,11 @@
     <div class="home-actions" aria-label="Choose how to find a stop">
       <a class="home-action home-action--plan" href="#trip-form">Plan a trip<span>Find breaks along your route</span></a>
       <button class="home-action" id="homeUrgent" type="button">Urgent stop<span>Find a place nearby</span></button>
+    </div>
+
+    <div class="home-links">
+      <button id="sampleTrip" type="button">Explore a sample trip</button>
+      <button id="showSavedStops" type="button">Saved stops</button>
     </div>
 
     <div class="card form-card trip-form" id="trip-form" tabindex="-1">
@@ -120,6 +126,30 @@
     </div>
 
     <p class="fine">Real driving routes, route-aware stop discovery, and evidence-aware recommendations.</p>
+  </section>
+
+  <section id="sample" class="screen hidden" aria-labelledby="sampleTitle">
+    <div class="topbar">
+      <button class="back" id="sampleBack" type="button" aria-label="Back to Home">←</button>
+      <div class="brand small"><span class="mark">P</span><span>PAWSTOP</span></div>
+    </div>
+    <p class="eyebrow">SAMPLE TRIP</p>
+    <h2 id="sampleTitle" tabindex="-1">Jersey City → Chicago</h2>
+    <p class="lede compact">See how Pawstop spaces out breaks along a drive. This example uses curated stops and illustrative timing.</p>
+    <div id="sampleStops" class="sample-stops"></div>
+    <button id="samplePlan" class="primary" type="button">Plan my trip</button>
+  </section>
+
+  <section id="saved" class="screen hidden" aria-labelledby="savedTitle">
+    <div class="topbar">
+      <button class="back" id="savedBack" type="button" aria-label="Back to Home">←</button>
+      <div class="brand small"><span class="mark">P</span><span>PAWSTOP</span></div>
+    </div>
+    <h2 id="savedTitle" tabindex="-1">Saved stops</h2>
+    <p class="lede compact">Places you’ve saved on this device.</p>
+    <p id="savedLoadStatus" class="meta" role="status"></p>
+    <span class="maps-credit" translate="no">Google Maps</span>
+    <div id="savedStops"></div>
   </section>
 
   <section id="route" class="screen hidden">

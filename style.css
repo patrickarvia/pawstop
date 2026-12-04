@@ -151,6 +151,8 @@ html.native-app main{min-height:100vh;height:auto;overflow:visible}
 .legal-page h2 { font-size: 26px; margin-top: 30px; }
 .legal-page p { line-height: 1.7; }
 .app-footer { display: flex; justify-content: center; gap: 24px; padding: 24px; }
+.app-footer a { color: var(--forest); text-underline-offset: 3px; }
+.app-footer a:hover { color: var(--pine); }
 
 .native-app .location-status {
   display: block !important;

@@ -40,14 +40,17 @@ test('manual location is geocoded, then an empty local search expands the radius
         {destinationIndex: 1, condition: 'ROUTE_EXISTS', duration: '300s'}
       ]};
     }
+    const fields = options.headers['X-Goog-FieldMask'].split(',');
+    assert.ok(fields.includes('places.allowsDogs'));
+    assert.ok(!fields.includes('places.dogsAllowed'));
     assert.equal(search.rankPreference, 'DISTANCE');
     assert.deepEqual(search.locationRestriction.circle.center, { latitude: 40.71, longitude: -74.06 });
     radii.push(search.locationRestriction.circle.radius);
     return {ok: true, json: async () => ({places: radii.length === 1 ? [] : [
       {id: 'closed', displayName: { text: 'Closed Park' }, currentOpeningHours: {openNow: false}},
-      {id: 'restricted', displayName: { text: 'Restricted Park' }, dogsAllowed: false},
+      {id: 'restricted', displayName: { text: 'Restricted Park' }, allowsDogs: false},
       {id: 'park', displayName: { text: 'Riverside Park' }, parkingOptions: {freeParkingLot: true}},
-      {id: 'backup', displayName: { text: 'Town Park' }, dogsAllowed: true, currentOpeningHours: {openNow: true}}
+      {id: 'backup', displayName: { text: 'Town Park' }, allowsDogs: true, currentOpeningHours: {openNow: true}}
     ]})};
   });
   const res = await request({ address: 'Jersey City, NJ' });

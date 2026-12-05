@@ -7,7 +7,7 @@ const PARKING_LABELS = {
   valetParking: 'Valet parking'
 };
 const FIELDS = ['id', 'displayName', 'formattedAddress', 'businessStatus',
-  'currentOpeningHours.openNow', 'dogsAllowed', 'parkingOptions'];
+  'currentOpeningHours.openNow', 'allowsDogs', 'parkingOptions'];
 
 function validCoordinates(point) {
   return Number.isFinite(point?.latitude) && Math.abs(point.latitude) <= 90
@@ -46,11 +46,11 @@ async function nearby(center, radius, key, signal, avoid) {
   const { places = [] } = await response.json();
   return places.filter(place => place.id && !avoid.includes(place.id) && place.displayName?.text
     && (!place.businessStatus || place.businessStatus === 'OPERATIONAL')
-    && place.currentOpeningHours?.openNow !== false && place.dogsAllowed !== false)
+    && place.currentOpeningHours?.openNow !== false && place.allowsDogs !== false)
     .slice(0, 8)
     .map(place => ({
       id: place.id, name: place.displayName.text, address: place.formattedAddress || '',
-      dogsAllowed: place.dogsAllowed === true,
+      dogsAllowed: place.allowsDogs === true,
       openNow: place.currentOpeningHours?.openNow === true,
       parking: Object.entries(PARKING_LABELS).filter(([key]) => place.parkingOptions?.[key] === true).map(([, label]) => label)
     }));

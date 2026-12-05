@@ -52,57 +52,92 @@
 </head>
 <body>
 <main>
+  <dialog id="tripShare" class="card trip-share" aria-labelledby="tripShareTitle">
+    <form method="dialog">
+      <button class="back" type="submit" aria-label="Close sharing">×</button>
+    </form>
+    <h2 id="tripShareTitle"></h2>
+    <label for="tripShareText">Message</label>
+    <textarea id="tripShareText" rows="7"></textarea>
+    <label id="tripSharePhotoLabel" for="tripSharePhoto">Add a photo (optional)
+      <input id="tripSharePhoto" type="file" accept="image/*">
+    </label>
+    <p id="tripShareStatus" class="meta" role="status"></p>
+    <button id="tripShareSend" class="primary" type="button">Share</button>
+    <button id="tripShareCopy" class="native-share" type="button">Copy message</button>
+  </dialog>
+  <p id="saveStopStatus" class="save-stop-status" role="status"></p>
   <section id="planner" class="screen">
     <header class="brandbar">
       <div class="brand"><span class="mark">P</span><span>PAWSTOP</span></div>
       <span class="version">BETA</span>
     </header>
 
-    <p class="eyebrow">ROAD TRIPS, BUILT AROUND YOUR DOG</p>
-    <h1>Better stops.<br>Happier dogs.</h1>
-    <p class="lede">Build a dog-friendly break plan around the route you're already driving.</p>
+    <div class="home-intro">
+      <h1>Better stops.<br>Happier dogs.</h1>
+      <p class="lede">Plan breaks for your dog along the route you’re already driving.</p>
+    </div>
 
-    <div class="card form-card">
-      <div class="section-label">TRIP</div>
-      <label class="location-label" for="from">From</label>
-      <div class="location-field">
-        <input id="from" value="Jersey City, NJ">
-        <button id="clear-from" class="clear-location" type="button" aria-label="Clear starting location" hidden>×</button>
-      </div>
-      <button id="useLocation" class="native-only native-action" type="button">Use my current location</button>
-      <p id="locationStatus" class="native-only location-status" role="status" aria-live="polite"></p>
-      <label class="location-label" for="to">To</label>
-      <div class="location-field">
-        <input id="to" value="Chicago, IL">
-        <button id="clear-to" class="clear-location" type="button" aria-label="Clear destination" hidden>×</button>
+    <div class="home-actions" aria-label="Choose how to find a stop">
+      <a class="home-action home-action--plan" href="#trip-form">Plan a trip<span>Find breaks along your route</span></a>
+      <button class="home-action home-action--urgent" id="homeUrgent" type="button">Urgent stop<span>Find a place nearby</span></button>
+    </div>
+
+    <div class="home-links">
+      <button id="sampleTrip" type="button">Explore a sample trip</button>
+      <button id="showSavedStops" type="button">Saved stops</button>
+    </div>
+
+    <div class="card form-card trip-form" id="trip-form" tabindex="-1">
+      <h2>Your route</h2>
+      <div class="route-endpoints">
+        <div class="route-endpoint">
+          <label class="location-label" for="from">From</label>
+          <div class="location-field">
+            <input id="from" value="Jersey City, NJ">
+            <button id="clear-from" class="clear-location" type="button" aria-label="Clear starting location" hidden>×</button>
+          </div>
+          <button id="useLocation" class="native-only native-action" type="button">Use my current location</button>
+          <p id="locationStatus" class="native-only location-status" role="status" aria-live="polite"></p>
+        </div>
+        <div class="route-endpoint">
+          <label class="location-label" for="to">To</label>
+          <div class="location-field">
+            <input id="to" value="Chicago, IL">
+            <button id="clear-to" class="clear-location" type="button" aria-label="Clear destination" hidden>×</button>
+          </div>
+        </div>
       </div>
 
-      <div class="section-label">DOG PROFILE</div>
-      <div class="two">
-        <label>Dog's name<input id="dog" value="Conan"></label>
-        <label>Life stage
-          <select id="age"><option selected>Puppy</option><option>Adult</option><option>Senior</option></select>
-        </label>
-      </div>
       <div class="two">
         <label>Break every
-          <select id="break"><option value="2">2 hours</option><option value="2.5" selected>2.5 hours</option><option value="3">3 hours</option></select>
+          <select id="break"><option value="0.5">30 minutes</option><option value="1">1 hour</option><option value="2">2 hours</option><option value="2.5" selected>2.5 hours</option><option value="3">3 hours</option></select>
         </label>
         <label>Max detour
           <select id="detour"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="15">15 minutes</option></select>
         </label>
       </div>
 
-      <div class="section-label">PRIORITIZE</div>
-      <div class="chips" id="preferenceChips">
-        <button type="button" class="chip active" data-pref="grass">Large grass</button>
-        <button type="button" class="chip active" data-pref="traffic">Low dog traffic</button>
-        <button type="button" class="chip active" data-pref="restrooms">Restrooms</button>
-        <button type="button" class="chip active" data-pref="detour">Minimal detours</button>
-        <button type="button" class="chip" data-pref="fenced">Fenced space</button>
-        <button type="button" class="chip" data-pref="lighting">Good lighting</button>
-      </div>
-      <label class="check"><input id="avoidRelief" type="checkbox" checked> Avoid dedicated dog-relief areas when possible</label>
+      <details class="trip-options">
+        <summary>More options</summary>
+        <h3>Dog profile</h3>
+        <div class="two">
+          <label>Dog's name<input id="dog" value="Conan"></label>
+          <label>Life stage
+            <select id="age"><option selected>Puppy</option><option>Adult</option><option>Senior</option></select>
+          </label>
+        </div>
+        <h3>Stop preferences</h3>
+        <div class="chips" id="preferenceChips">
+          <button type="button" class="chip active" data-pref="grass">Large grass</button>
+          <button type="button" class="chip active" data-pref="traffic">Low dog traffic</button>
+          <button type="button" class="chip active" data-pref="restrooms">Restrooms</button>
+          <button type="button" class="chip active" data-pref="detour">Minimal detours</button>
+          <button type="button" class="chip" data-pref="fenced">Fenced space</button>
+          <button type="button" class="chip" data-pref="lighting">Good lighting</button>
+        </div>
+        <label class="check"><input id="avoidRelief" type="checkbox" checked> Avoid dedicated dog-relief areas when possible</label>
+      </details>
       <p id="planStatus" class="meta" role="status" aria-live="polite"></p>
       <p id="planError" class="urgent-status warning hidden" role="alert"></p>
       <button id="planBtn" class="primary">Build my Pawstop route →</button>
@@ -113,11 +148,35 @@
     <p class="fine">Real driving routes, route-aware stop discovery, and evidence-aware recommendations.</p>
   </section>
 
+  <section id="sample" class="screen hidden" aria-labelledby="sampleTitle">
+    <div class="topbar">
+      <button class="back" id="sampleBack" type="button" aria-label="Back to Home">←</button>
+      <div class="brand small"><span class="mark">P</span><span>PAWSTOP</span></div>
+    </div>
+    <p class="eyebrow">SAMPLE TRIP</p>
+    <h2 id="sampleTitle" tabindex="-1">Jersey City → Chicago</h2>
+    <p class="lede compact">See how Pawstop spaces out breaks along a drive. This example uses curated stops and illustrative timing.</p>
+    <div id="sampleStops" class="sample-stops"></div>
+    <button id="samplePlan" class="primary" type="button">Plan my trip</button>
+  </section>
+
+  <section id="saved" class="screen hidden" aria-labelledby="savedTitle">
+    <div class="topbar">
+      <button class="back" id="savedBack" type="button" aria-label="Back to Home">←</button>
+      <div class="brand small"><span class="mark">P</span><span>PAWSTOP</span></div>
+    </div>
+    <h2 id="savedTitle" tabindex="-1">Saved stops</h2>
+    <p class="lede compact">Places you’ve saved on this device.</p>
+    <p id="savedLoadStatus" class="meta" role="status"></p>
+    <span class="maps-credit" translate="no">Google Maps</span>
+    <div id="savedStops"></div>
+  </section>
+
   <section id="route" class="screen hidden">
     <div class="topbar">
       <button class="back" id="backBtn" aria-label="Back to trip planner">←</button>
       <div class="brand small"><span class="mark">P</span><span>PAWSTOP</span></div>
-      <button id="shareRoute" class="native-only native-share" type="button" aria-label="Share this Pawstop route">Share</button>
+      <button id="shareRoute" class="native-share" type="button">Share this route</button>
     </div>
 
     <p class="eyebrow">YOUR PAWSTOP ROUTE</p>
@@ -131,10 +190,50 @@
       <div><span>MAX DETOUR</span><strong id="maxDetour"></strong></div>
     </div>
 
+    <div class="stop-actions trip-controls">
+      <button id="tripUrgent" type="button">Urgent stop nearby</button>
+      <button id="stopSooner" type="button">Stop sooner</button>
+      <button id="skipStop" type="button">Skip this stop</button>
+    </div>
+    <p id="replanStatus" class="meta" role="status"></p>
+    <form id="replanForm" class="card form-card hidden">
+      <label for="replanAddress">Where are you now?</label>
+      <input id="replanAddress" maxlength="300" required>
+      <button class="primary" type="submit">Update remaining breaks</button>
+    </form>
     <div class="route-line"><span class="route-dot start"></span><div></div><span class="route-dot end"></span></div>
     <p id="routeLogic" class="route-logic"></p>
-    <div id="stops"></div>
+    <div id="stops" class="itinerary-stops"></div>
 
+  </section>
+
+  <section id="nearby" class="screen hidden" aria-labelledby="nearbyTitle">
+    <div class="topbar">
+      <button class="back" id="nearbyBack" type="button" aria-label="Back from urgent stop search">←</button>
+      <div class="brand small"><span class="mark">P</span><span>PAWSTOP</span></div>
+    </div>
+    <div class="nearby-intro">
+      <h2 id="nearbyTitle" tabindex="-1">Urgent stop</h2>
+      <p class="lede compact">Find somewhere nearby to pull over for a break.</p>
+    </div>
+    <div class="card nearby-search">
+      <button id="nearbyGps" class="primary" type="button">Use my current location</button>
+      <details id="nearbyManual" class="trip-options">
+        <summary>Enter a location manually</summary>
+        <form id="nearbyForm">
+          <label for="nearbyAddress">Street address or city and region
+            <input id="nearbyAddress" maxlength="300" required>
+          </label>
+          <button class="primary" type="submit">Find nearby stops</button>
+        </form>
+      </details>
+    </div>
+    <p id="nearbyStatus" class="meta" role="status"></p>
+    <span id="nearbyCredit" class="maps-credit hidden" translate="no">Google Maps</span>
+    <div id="nearbyResults"></div>
+    <div class="nearby-vet">
+      <a href="https://www.google.com/maps/search/?api=1&amp;query=veterinarian" target="_blank" rel="noopener">Find a vet <span>· Google Maps ↗</span></a>
+    </div>
   </section>
 
   <section id="urgent" class="screen hidden">

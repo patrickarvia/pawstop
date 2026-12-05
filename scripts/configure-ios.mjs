@@ -152,9 +152,50 @@ public class PawstopLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManag
     }
 }
 
+@objc(PawstopPhotoSharePlugin)
+public class PawstopPhotoSharePlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "PawstopPhotoSharePlugin"
+    public let jsName = "PawstopPhotoShare"
+    public let pluginMethods = [
+        CAPPluginMethod(name: "share", returnType: CAPPluginReturnPromise)
+    ]
+
+    @objc func share(_ call: CAPPluginCall) {
+        guard let text = call.getString("text"), !text.isEmpty,
+              let base64 = call.getString("imageBase64"), base64.utf8.count <= 16_000_000,
+              let bytes = Data(base64Encoded: base64),
+              let image = UIImage(data: bytes) else {
+            call.reject("The selected image could not be shared.")
+            return
+        }
+
+        DispatchQueue.main.async {
+            guard let controller = self.bridge?.viewController,
+                  controller.presentedViewController == nil else {
+                call.reject("The share sheet is unavailable.")
+                return
+            }
+            let sheet = UIActivityViewController(activityItems: [text, image], applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = controller.view
+            if let bounds = controller.view?.bounds {
+                sheet.popoverPresentationController?.sourceRect = CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
+            }
+            sheet.completionWithItemsHandler = { _, completed, _, error in
+                if let error = error {
+                    call.reject(error.localizedDescription)
+                } else {
+                    call.resolve(["completed": completed])
+                }
+            }
+            controller.present(sheet, animated: true)
+        }
+    }
+}
+
 class ViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(PawstopLocationPlugin())
+        bridge?.registerPluginInstance(PawstopPhotoSharePlugin())
     }
 }
 `;

@@ -156,7 +156,7 @@ public class PawstopLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManag
 public class PawstopPhotoSharePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "PawstopPhotoSharePlugin"
     public let jsName = "PawstopPhotoShare"
-    public let pluginMethods = [
+    public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "share", returnType: CAPPluginReturnPromise)
     ]
 

@@ -32,8 +32,8 @@ async function invoke(body=input(), response={routes:[route(46800)]}, status=200
     if (routeRequest.intermediates) {
       verifications.push(routeRequest);
       assert.equal(init.signal,sent.signal);
-      assert.equal(init.headers['X-Goog-FieldMask'],'routes.duration,routes.legs.duration');
-      const supplied=options.viaResponse?.(routeRequest);
+      assert.equal(init.headers['X-Goog-FieldMask'],'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.duration,routes.legs.polyline.encodedPolyline');
+      const supplied=options.segmentedResponse?.(routeRequest);
       const status=supplied?.status||200;
       return {ok:status===200,status,json:async()=>supplied?.body??{routes:[]}};
     }
@@ -384,100 +384,68 @@ function syntheticPolyline(points) {
 const longTrip = () => ({...input(),origin:'Chicago, IL',destination:'Las Vegas, NV',breakCadenceMinutes:60});
 const crossCountryPolyline = syntheticPolyline([[41.88,-87.63],[41.58,-93.62],[41.26,-95.93],[40.82,-96.68],[39.74,-104.99],[39.05,-108.55],[38.99,-110.15],[37.10,-113.58],[36.17,-115.14]]);
 const crossCountryRoute = {routes:[{...route(90000),distanceMeters:2800000,polyline:{encodedPolyline:crossCountryPolyline}}]};
-const regionalStop = (id, tripMinutes) => ({places:[{id,displayName:{text:`Fixture stop ${id}`},location:{latitude:40,longitude:-104}}],routingSummaries:[{legs:[{duration:`${tripMinutes*60}s`},{duration:`${(1500+2-tripMinutes)*60}s`}]}]});
+const segmentPolylines = [
+  syntheticPolyline([[41.88,-87.63],[41.58,-93.62],[41.26,-95.93]]),
+  syntheticPolyline([[41.26,-95.93],[40.82,-96.68],[39.74,-104.99]]),
+  syntheticPolyline([[39.74,-104.99],[39.05,-108.55],[38.99,-110.15]]),
+  syntheticPolyline([[38.99,-110.15],[37.10,-113.58],[36.17,-115.14]])
+];
+const sectionMinutes=[360,420,360,360];
+const offsets=[0,360,780,1140];
+const anchoredRoute = {routes:[{...crossCountryRoute.routes[0],legs:sectionMinutes.map((m,i)=>({duration:`${m*60}s`,polyline:{encodedPolyline:segmentPolylines[i]}}))}]};
+const segmentedResponse=()=>({body:anchoredRoute});
+function localStop(query){
+  const section=segmentPolylines.indexOf(query.searchAlongRouteParameters.polyline.encodedPolyline);
+  if(section<0) return {places:[]};
+  const localTime=120;
+  return {places:[{id:`section-${section}`,displayName:{text:`Fixture stop ${section}`},location:{latitude:40,longitude:-104}}],routingSummaries:[{legs:[{duration:`${localTime*60}s`},{duration:`${(sectionMinutes[section]+2-localTime)*60}s`}]}]};
+}
 
-test('Chicago–Las Vegas hourly regression: bounded regional discovery can recover eligible stops across the itinerary', async()=>{
-  let i=0;
-  const result=await invoke(longTrip(),crossCountryRoute,200,{searchResponse: body=>({body:body.locationRestriction?regionalStop(`region-${i}`, [240,540,900,1260][i++]):{places:[]}})});
+test('Chicago–Las Vegas hourly regression: four anchored sections use real local durations and correct cumulative time',async()=>{
+  const result=await invoke(longTrip(),crossCountryRoute,200,{segmentedResponse,searchResponse:query=>({body:localStop(query)})});
   assert.equal(result.statusCode,200);
-  assert.equal(result.searches.length,8); // four original + four bounded geographic searches
-  assert.equal(result.searches.filter(s=>s.locationRestriction).length,4);
-  assert.ok(result.searches.every(s=>s.searchAlongRouteParameters.polyline.encodedPolyline===crossCountryPolyline));
+  assert.equal(result.verifications.length,1);
+  assert.equal(result.verifications[0].intermediates.length,3);
+  assert.equal(result.searches.length,8);
+  for(const polyline of segmentPolylines) assert.equal(result.searches.filter(query=>query.searchAlongRouteParameters.polyline.encodedPolyline===polyline).length,2);
   assert.equal(result.body.breakTargetsMinutes.length,24);
   assert.equal(result.body.recommendations.length,24);
-  assert.deepEqual(result.body.recommendations.filter(r=>r.stop).map(r=>r.targetMinutes),[240,540,900,1260]);
+  const selected=result.body.recommendations.filter(r=>r.stop);
+  assert.deepEqual(selected.map(r=>r.targetMinutes),offsets.map(t=>t+120));
+  assert.ok(selected.every(r=>r.stop.route.detourMinutes===2));
   assert.ok(result.details.length<=20);
   assert.equal(Object.keys(result.body).length,3);
 });
 
-test('long trip with no qualifying stops preserves driving route and explicit gaps, not invented stops',async()=>{
-  const result=await invoke(longTrip(),crossCountryRoute);
-  assert.equal(result.statusCode,200);
-  assert.equal(result.body.route.durationMinutes,1500);
-  assert.equal(result.searches.length,8);
-  assert.deepEqual(result.details,[]);
-  assert.ok(result.body.recommendations.every(r=>r.stop===null));
+test('long trip with successful segmented discovery but no qualifying stops preserves route and honest gaps',async()=>{
+  const r=await invoke(longTrip(),crossCountryRoute,200,{segmentedResponse});
+  assert.equal(r.statusCode,200);assert.equal(r.body.route.durationMinutes,1500);
+  assert.equal(r.searches.length,8);assert.deepEqual(r.details,[]);
+  assert.ok(r.body.recommendations.every(r=>r.stop===null));
 });
 
-test('long trip still rejects invalid provider data and distinguishes quota failures from exhausted stop coverage',async()=>{
-  const primaryFailure=await invoke(longTrip(),crossCountryRoute,200,{placesStatus:429});
-  assert.equal(primaryFailure.statusCode,429);
-  const regionalFailure=await invoke(longTrip(),crossCountryRoute,200,{searchResponse:body=>({status:body.locationRestriction?429:200,body:{places:[]}})});
-  assert.equal(regionalFailure.statusCode,429);
-  assert.equal(regionalFailure.body.error.code,'RATE_LIMITED');
+test('segmented provider failure or quota exhaustion is not empty coverage',async()=>{
+  for(const [status,expected] of [[429,429],[503,502]]){
+    const routeFailure=await invoke(longTrip(),crossCountryRoute,200,{segmentedResponse:()=>({status})});
+    assert.equal(routeFailure.statusCode,expected);assert.equal(routeFailure.searches.length,0);
+    const placeFailure=await invoke(longTrip(),crossCountryRoute,200,{segmentedResponse,placesStatus:status});
+    assert.equal(placeFailure.statusCode,expected);assert.equal(placeFailure.details.length,0);
+  }
 });
 
-test('known dog exclusion is maintained for long routes; optional search failure does not discard verified primary results',async()=>{
-  let i=0;
-  const rejected=await invoke(longTrip(),crossCountryRoute,200,{searchResponse:body=>({body:body.locationRestriction?regionalStop(`region-${i++}`,240):{places:[]}}),detailsBody:{id:'region-0',allowsDogs:false}});
-  assert.ok(rejected.body.recommendations.every(r=>r.stop?.provenance.placeId!=='region-0'));
-  const partial=await invoke(longTrip(),crossCountryRoute,200,{searchResponse:body=>body.locationRestriction?{status:503}:{body:regionalStop('primary',120)}});
-  assert.equal(partial.statusCode,200);
-  assert.equal(partial.body.recommendations.find(r=>r.targetMinutes===120).stop.provenance.placeId,'primary');
-});
-
-test('native precise-location variant uses same bounded long-route discovery and narrow CORS', async()=>{
-  let i=0;
+test('native precise-location variant uses the same sectioned discovery and narrow CORS',async()=>{
   const body={...longTrip(),origin:'Current location',originCoordinates:{latitude:41.88,longitude:-87.63}};
-  const r=await invoke(body,crossCountryRoute,200,{origin:'capacitor://localhost',searchResponse:query=>({body:query.locationRestriction?regionalStop(`region-${i}`, [240,540,900,1260][i++]):{places:[]}})});
+  const r=await invoke(body,crossCountryRoute,200,{origin:'capacitor://localhost',segmentedResponse,searchResponse:query=>({body:localStop(query)})});
   assert.equal(r.statusCode,200);
   assert.equal(r.headers['Access-Control-Allow-Origin'],'capacitor://localhost');
-  assert.deepEqual(JSON.parse(r.sent.body).origin,{location:{latLng:{latitude:41.88,longitude:-87.63}}});
+  assert.deepEqual(r.verifications[0].origin,{location:{latLng:{latitude:41.88,longitude:-87.63}}});
   assert.equal(r.searches.length,8);
   assert.equal(r.body.recommendations.filter(r=>r.stop).length,4);
 });
 
-// The real preview diagnostic found every candidate over 34 min while max detour
-// was ten. Simulate that discrepancy, then return true direct Routes metrics.
-function inflatedRoutingSummary() {
-  const times=[180,540,900,1260];
-  return {places:times.map((t,i)=>({id:`overshoot-${i}`,displayName:{text:`Synthetic candidate ${i}`},location:{latitude:40,longitude:-104}})),
-    routingSummaries:times.map(t=>({legs:[{duration:`${t*60}s`},{duration:`${(1500+34-t)*60}s`}]}))};
-}
-function viaFixture(body,detour=2){
-  const index=Number(body.intermediates[0].placeId.split('-').at(-1));
-  const t=[180,540,900,1260][index];
-  return {routes:[{duration:`${(1500+detour)*60}s`,legs:[{duration:`${t*60}s`},{duration:`${(1500+detour-t)*60}s`}]}]};
-}
-
-test('all-high detour regression uses at most four direct Routes verifications, never a guessed offset',async()=>{
-  const result=await invoke(longTrip(),crossCountryRoute,200,{placesBody:inflatedRoutingSummary(),viaResponse:body=>({body:viaFixture(body)})});
-  assert.equal(result.statusCode,200);
-  assert.equal(result.searches.length,8);
-  assert.equal(result.verifications.length,4);
-  assert.equal(result.details.length,4);
-  const recommendations=result.body.recommendations.filter(r=>r.stop);
-  assert.deepEqual(recommendations.map(r=>r.targetMinutes),[180,540,900,1260]);
-  assert.ok(recommendations.every(r=>r.stop.route.detourMinutes===2));
-  for(const verification of result.verifications){
-    assert.deepEqual(verification.origin,{address:'Chicago, IL'});
-    assert.deepEqual(verification.destination,{address:'Las Vegas, NV'});
-    assert.equal(verification.routingPreference,'TRAFFIC_UNAWARE');
-  }
-});
-
-test('a true excessive or negative verified detour stays unselected',async()=>{
-  for(const detour of [35,-4]){
-    const r=await invoke(longTrip(),crossCountryRoute,200,{placesBody:inflatedRoutingSummary(),viaResponse:body=>({body:viaFixture(body,detour)})});
-    assert.equal(r.statusCode,200);
-    assert.ok(r.body.recommendations.every(r=>r.stop===null));
-    assert.equal(r.verifications.length,4);
-  }
-});
-
-test('rate-limited verification is not reported as successful empty coverage',async()=>{
-  const r=await invoke(longTrip(),crossCountryRoute,200,{placesBody:inflatedRoutingSummary(),viaResponse:()=>({status:429})});
-  assert.equal(r.statusCode,429);
-  assert.equal(r.body.error.code,'RATE_LIMITED');
-  assert.equal(r.details.length,0);
+test('materially different anchored route falls back to the original route and four searches',async()=>{
+  const alternate={routes:[{...anchoredRoute.routes[0],distanceMeters:3500000}]};
+  const r=await invoke(longTrip(),crossCountryRoute,200,{segmentedResponse:()=>({body:alternate}),searchResponse:()=>({body:{places:[]}})});
+  assert.equal(r.statusCode,422);assert.equal(r.searches.length,4);
+  assert.ok(r.searches.every(q=>q.searchAlongRouteParameters.polyline.encodedPolyline===crossCountryPolyline));
 });

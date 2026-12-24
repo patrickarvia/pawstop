@@ -10,7 +10,7 @@ const selectable = seconds => ({ placesBody: {
 async function invoke(body=input(), response={routes:[route(46800)]}, status=200, options={}) {
   const oldFetch=global.fetch, oldKey=process.env.GOOGLE_MAPS_API_KEY;
   let called=false, sent;
-  const searches=[], details=[];
+  const searches=[], details=[], verifications=[];
   if(options.missingKey) delete process.env.GOOGLE_MAPS_API_KEY;
   else process.env.GOOGLE_MAPS_API_KEY='test-only-placeholder';
   global.fetch=async(url,init)=>{
@@ -28,6 +28,15 @@ async function invoke(body=input(), response={routes:[route(46800)]}, status=200
       const detailStatus=options.detailsStatus||200;
       return {ok:detailStatus===200,status:detailStatus,json:async()=>options.detailsBody??{id:decodeURIComponent(url.split('/').at(-1))}};
     }
+    const routeRequest=JSON.parse(init.body);
+    if (routeRequest.intermediates) {
+      verifications.push(routeRequest);
+      assert.equal(init.signal,sent.signal);
+      assert.equal(init.headers['X-Goog-FieldMask'],'routes.duration,routes.legs.duration');
+      const supplied=options.viaResponse?.(routeRequest);
+      const status=supplied?.status||200;
+      return {ok:status===200,status,json:async()=>supplied?.body??{routes:[]}};
+    }
     called=true;sent={url,...init};
     if(options.reject) throw new Error('private provider diagnostic');
     return {ok:status>=200&&status<300,status,json:async()=>{if(options.invalidJson) throw new Error('private provider body');return response}};
@@ -38,7 +47,7 @@ async function invoke(body=input(), response={routes:[route(46800)]}, status=200
   const publicBody=JSON.stringify(res.body??null);
   assert.ok(!publicBody.includes('test-only-placeholder'));
   assert.ok(!publicBody.includes('private provider'));
-  return {...res,called,sent,searches,details};
+  return {...res,called,sent,searches,details,verifications};
 }
 test('normalizes route and targets with real selection and partial gaps; sends only route inputs',async()=>{
   const r=await invoke(input(),undefined,200,selectable(46800));assert.equal(r.statusCode,200);
@@ -426,4 +435,49 @@ test('native precise-location variant uses same bounded long-route discovery and
   assert.deepEqual(JSON.parse(r.sent.body).origin,{location:{latLng:{latitude:41.88,longitude:-87.63}}});
   assert.equal(r.searches.length,8);
   assert.equal(r.body.recommendations.filter(r=>r.stop).length,4);
+});
+
+// The real preview diagnostic found every candidate over 34 min while max detour
+// was ten. Simulate that discrepancy, then return true direct Routes metrics.
+function inflatedRoutingSummary() {
+  const times=[180,540,900,1260];
+  return {places:times.map((t,i)=>({id:`overshoot-${i}`,displayName:{text:`Synthetic candidate ${i}`},location:{latitude:40,longitude:-104}})),
+    routingSummaries:times.map(t=>({legs:[{duration:`${t*60}s`},{duration:`${(1500+34-t)*60}s`}]}))};
+}
+function viaFixture(body,detour=2){
+  const index=Number(body.intermediates[0].placeId.split('-').at(-1));
+  const t=[180,540,900,1260][index];
+  return {routes:[{duration:`${(1500+detour)*60}s`,legs:[{duration:`${t*60}s`},{duration:`${(1500+detour-t)*60}s`}]}]};
+}
+
+test('all-high detour regression uses at most four direct Routes verifications, never a guessed offset',async()=>{
+  const result=await invoke(longTrip(),crossCountryRoute,200,{placesBody:inflatedRoutingSummary(),viaResponse:body=>({body:viaFixture(body)})});
+  assert.equal(result.statusCode,200);
+  assert.equal(result.searches.length,8);
+  assert.equal(result.verifications.length,4);
+  assert.equal(result.details.length,4);
+  const recommendations=result.body.recommendations.filter(r=>r.stop);
+  assert.deepEqual(recommendations.map(r=>r.targetMinutes),[180,540,900,1260]);
+  assert.ok(recommendations.every(r=>r.stop.route.detourMinutes===2));
+  for(const verification of result.verifications){
+    assert.deepEqual(verification.origin,{address:'Chicago, IL'});
+    assert.deepEqual(verification.destination,{address:'Las Vegas, NV'});
+    assert.equal(verification.routingPreference,'TRAFFIC_UNAWARE');
+  }
+});
+
+test('a true excessive or negative verified detour stays unselected',async()=>{
+  for(const detour of [35,-4]){
+    const r=await invoke(longTrip(),crossCountryRoute,200,{placesBody:inflatedRoutingSummary(),viaResponse:body=>({body:viaFixture(body,detour)})});
+    assert.equal(r.statusCode,200);
+    assert.ok(r.body.recommendations.every(r=>r.stop===null));
+    assert.equal(r.verifications.length,4);
+  }
+});
+
+test('rate-limited verification is not reported as successful empty coverage',async()=>{
+  const r=await invoke(longTrip(),crossCountryRoute,200,{placesBody:inflatedRoutingSummary(),viaResponse:()=>({status:429})});
+  assert.equal(r.statusCode,429);
+  assert.equal(r.body.error.code,'RATE_LIMITED');
+  assert.equal(r.details.length,0);
 });

@@ -4,6 +4,7 @@ const { enrichTargetPools } = require('../lib/target-enrichment');
 const { EnrichmentError } = require('../lib/google-enrichment');
 const { matchTargets } = require('../lib/target-matching');
 const { discoverCandidates, DiscoveryError } = require('../lib/google-discovery');
+const { verifyDetours } = require('../lib/route-verification');
 
 const PREFERENCES = ['largeGrass', 'lowDogTraffic', 'restrooms', 'minimalDetours', 'fencedSpace', 'goodLighting', 'avoidDedicatedReliefAreas'];
 const MESSAGES = {
@@ -88,6 +89,13 @@ module.exports = async function handler(req, res) {
   try {
     // Share the existing request budget across routing, discovery, and enrichment.
     const signal = AbortSignal.timeout(15000);
+    const routeInputs = {
+      origin: body.originCoordinates
+        ? { location: { latLng: { latitude: body.originCoordinates.latitude, longitude: body.originCoordinates.longitude } } }
+        : body.originPlaceId ? { placeId: body.originPlaceId } : { address: body.origin.trim() },
+      destination: body.destinationPlaceId ? { placeId: body.destinationPlaceId } : { address: body.destination.trim() },
+      travelMode: 'DRIVE', routingPreference: 'TRAFFIC_UNAWARE'
+    };
     const response = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
       method: 'POST',
       headers: {
@@ -95,16 +103,7 @@ module.exports = async function handler(req, res) {
         'X-Goog-Api-Key': key,
         'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline'
       },
-      body: JSON.stringify({
-        origin: body.originCoordinates
-          ? { location: { latLng: { latitude: body.originCoordinates.latitude, longitude: body.originCoordinates.longitude } } }
-          : body.originPlaceId ? { placeId: body.originPlaceId } : { address: body.origin.trim() },
-        destination: body.destinationPlaceId ? { placeId: body.destinationPlaceId } : { address: body.destination.trim() },
-        travelMode: 'DRIVE',
-        // Temporary Phase 1 choice; the final V2.2 traffic mode remains open.
-        routingPreference: 'TRAFFIC_UNAWARE'
-      }),
-      signal
+      body: JSON.stringify(routeInputs), signal
     });
     if (response.status === 429) return error(429, 'RATE_LIMITED');
     if (!response.ok) return error(502, 'PROVIDER_ERROR');
@@ -123,7 +122,17 @@ module.exports = async function handler(req, res) {
     if (breakTargetsMinutes.length) {
       const { candidates, diagnostics } = await discoverCandidates(route.encodedPolyline, { signal, baselineRouteDurationMinutes: route.durationMinutes, targetCount: breakTargetsMinutes.length });
       const avoided = new Set(body.avoidPlaceIds);
-      const matching = matchTargets({ candidates: candidates.filter(candidate => !avoided.has(candidate.provenance.placeId)), breakTargetsMinutes, breakCadenceMinutes: body.breakCadenceMinutes, maxDetourMinutes: body.maxDetourMinutes });
+      const matchingInput = { breakTargetsMinutes, breakCadenceMinutes: body.breakCadenceMinutes, maxDetourMinutes: body.maxDetourMinutes };
+      let matching = matchTargets({ candidates: candidates.filter(candidate => !avoided.has(candidate.provenance.placeId)), ...matchingInput });
+      let verified;
+      // If every timed candidate exceeds the user's detour preference by >15
+      // minutes, the unchanged score formula cannot select any of them. Ask the
+      // baseline provider for a direct via-stop calculation on up to four.
+      if (diagnostics.regionalSearchCount && matching.diagnostics.pairs && matching.pools.every(pool =>
+        pool.matches.every(match => match.candidate.route.detourMinutes > body.maxDetourMinutes + 15))) {
+        verified = await verifyDetours(matching.pools, routeInputs, route.durationMinutes, { key, signal });
+        matching = matchTargets({ candidates: verified.candidates, ...matchingInput });
+      }
       const enrichment = await enrichTargetPools(matching.pools, { signal });
       const selection = selectStops(scoreTargetPools(enrichment.pools, body), body);
       recommendations = selection.recommendations;
@@ -131,6 +140,7 @@ module.exports = async function handler(req, res) {
         || (!process.env.VERCEL_ENV && process.env.NODE_ENV !== 'production')) {
         console.log(`Phase2A discovery: received=${diagnostics.receivedCount} candidates=${diagnostics.candidateCount} duplicates=${diagnostics.duplicateCount} rejected=${diagnostics.rejectedCount}`);
         if (diagnostics.regionalSearchCount) console.log(`Long trip coverage: regionalSearches=${diagnostics.regionalSearchCount} regionalFailures=${diagnostics.regionalFailures}`);
+        if (verified) console.log(`Long trip detour verification: requested=${verified.diagnostics.requested} verified=${verified.diagnostics.verified} failed=${verified.diagnostics.failed} limited=${verified.diagnostics.limited} unusable=${verified.diagnostics.unusable}`);
         const metrics = diagnostics.routing;
         const ranges = metrics.routedCount ? ` tripMin=${metrics.tripMin.toFixed(1)} tripMax=${metrics.tripMax.toFixed(1)} detourMin=${metrics.detourMin.toFixed(1)} detourMax=${metrics.detourMax.toFixed(1)}` : '';
         console.log(`Phase2B routing: candidates=${diagnostics.candidateCount} routed=${metrics.routedCount} missing=${metrics.missingCount} inconsistent=${metrics.inconsistentCount}${ranges}`);
@@ -144,6 +154,8 @@ module.exports = async function handler(req, res) {
       // A long trip is still useful as an itinerary of explicit coverage gaps.
       // Never turn a missing or failed primary search into a fabricated stop.
       if (!selection.diagnostics.selected && body.firstBreakMinutes === undefined) {
+        if (verified?.diagnostics.limited) return error(429, 'RATE_LIMITED');
+        if (verified?.diagnostics.failed) return error(502, 'PROVIDER_ERROR');
         if (diagnostics.regionalFailures) return error(diagnostics.regionalFailureCode === 'RATE_LIMITED' ? 429 : 502, diagnostics.regionalFailureCode);
         if (!diagnostics.regionalSearchCount) return error(422, 'NO_STOP_CANDIDATES');
       }

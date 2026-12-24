@@ -17,8 +17,9 @@ async function invoke(body=input(), response={routes:[route(46800)]}, status=200
     if(url==='https://places.googleapis.com/v1/places:searchText'){
       searches.push(JSON.parse(init.body));
       if(options.placesReject) throw new Error('private provider diagnostic');
-      const status=options.placesStatus||200;
-      return {ok:status===200,status,json:async()=>options.placesBody??{places:[]}};
+      const supplied=options.searchResponse?.(searches.at(-1));
+      const status=supplied?.status||options.placesStatus||200;
+      return {ok:status===200,status,json:async()=>supplied?.body??options.placesBody??{places:[]}};
     }
     if(url.startsWith('https://places.googleapis.com/v1/places/')){
       details.push({url,...init});
@@ -354,4 +355,75 @@ test('native current-location coordinates become the route origin without leakin
   assert.deepEqual(sent.origin,{location:{latLng:{latitude:40.7178,longitude:-74.0431}}});
   assert.deepEqual(sent.destination,{address:'Nashville, TN'});
   assert.equal(JSON.stringify(sent).includes('Current location'),false);
+});
+
+function syntheticPolyline(points) {
+  const encode = delta => {
+    let value = delta < 0 ? -delta * 2 - 1 : delta * 2, result = '';
+    while (value >= 32) { result += String.fromCharCode((value % 32 | 32) + 63); value = Math.floor(value / 32); }
+    return result + String.fromCharCode(value + 63);
+  };
+  let lat = 0, lng = 0;
+  return points.map(([latitude, longitude]) => {
+    const nextLat = Math.round(latitude * 1e5), nextLng = Math.round(longitude * 1e5);
+    const chunk = encode(nextLat - lat) + encode(nextLng - lng);
+    lat = nextLat; lng = nextLng; return chunk;
+  }).join('');
+}
+// Synthetic provider fixture shaped like the reported 1-hour-cadence trip, not
+// actual route or dog-access data. The first 4 broad queries find no eligible stop.
+const longTrip = () => ({...input(),origin:'Chicago, IL',destination:'Las Vegas, NV',breakCadenceMinutes:60});
+const crossCountryPolyline = syntheticPolyline([[41.88,-87.63],[41.58,-93.62],[41.26,-95.93],[40.82,-96.68],[39.74,-104.99],[39.05,-108.55],[38.99,-110.15],[37.10,-113.58],[36.17,-115.14]]);
+const crossCountryRoute = {routes:[{...route(90000),distanceMeters:2800000,polyline:{encodedPolyline:crossCountryPolyline}}]};
+const regionalStop = (id, tripMinutes) => ({places:[{id,displayName:{text:`Fixture stop ${id}`},location:{latitude:40,longitude:-104}}],routingSummaries:[{legs:[{duration:`${tripMinutes*60}s`},{duration:`${(1500+2-tripMinutes)*60}s`}]}]});
+
+test('Chicago–Las Vegas hourly regression: bounded regional discovery can recover eligible stops across the itinerary', async()=>{
+  let i=0;
+  const result=await invoke(longTrip(),crossCountryRoute,200,{searchResponse: body=>({body:body.locationRestriction?regionalStop(`region-${i}`, [240,540,900,1260][i++]):{places:[]}})});
+  assert.equal(result.statusCode,200);
+  assert.equal(result.searches.length,8); // four original + four bounded geographic searches
+  assert.equal(result.searches.filter(s=>s.locationRestriction).length,4);
+  assert.ok(result.searches.every(s=>s.searchAlongRouteParameters.polyline.encodedPolyline===crossCountryPolyline));
+  assert.equal(result.body.breakTargetsMinutes.length,24);
+  assert.equal(result.body.recommendations.length,24);
+  assert.deepEqual(result.body.recommendations.filter(r=>r.stop).map(r=>r.targetMinutes),[240,540,900,1260]);
+  assert.ok(result.details.length<=20);
+  assert.equal(Object.keys(result.body).length,3);
+});
+
+test('long trip with no qualifying stops preserves driving route and explicit gaps, not invented stops',async()=>{
+  const result=await invoke(longTrip(),crossCountryRoute);
+  assert.equal(result.statusCode,200);
+  assert.equal(result.body.route.durationMinutes,1500);
+  assert.equal(result.searches.length,8);
+  assert.deepEqual(result.details,[]);
+  assert.ok(result.body.recommendations.every(r=>r.stop===null));
+});
+
+test('long trip still rejects invalid provider data and distinguishes quota failures from exhausted stop coverage',async()=>{
+  const primaryFailure=await invoke(longTrip(),crossCountryRoute,200,{placesStatus:429});
+  assert.equal(primaryFailure.statusCode,429);
+  const regionalFailure=await invoke(longTrip(),crossCountryRoute,200,{searchResponse:body=>({status:body.locationRestriction?429:200,body:{places:[]}})});
+  assert.equal(regionalFailure.statusCode,429);
+  assert.equal(regionalFailure.body.error.code,'RATE_LIMITED');
+});
+
+test('known dog exclusion is maintained for long routes; optional search failure does not discard verified primary results',async()=>{
+  let i=0;
+  const rejected=await invoke(longTrip(),crossCountryRoute,200,{searchResponse:body=>({body:body.locationRestriction?regionalStop(`region-${i++}`,240):{places:[]}}),detailsBody:{id:'region-0',allowsDogs:false}});
+  assert.ok(rejected.body.recommendations.every(r=>r.stop?.provenance.placeId!=='region-0'));
+  const partial=await invoke(longTrip(),crossCountryRoute,200,{searchResponse:body=>body.locationRestriction?{status:503}:{body:regionalStop('primary',120)}});
+  assert.equal(partial.statusCode,200);
+  assert.equal(partial.body.recommendations.find(r=>r.targetMinutes===120).stop.provenance.placeId,'primary');
+});
+
+test('native precise-location variant uses same bounded long-route discovery and narrow CORS', async()=>{
+  let i=0;
+  const body={...longTrip(),origin:'Current location',originCoordinates:{latitude:41.88,longitude:-87.63}};
+  const r=await invoke(body,crossCountryRoute,200,{origin:'capacitor://localhost',searchResponse:query=>({body:query.locationRestriction?regionalStop(`region-${i}`, [240,540,900,1260][i++]):{places:[]}})});
+  assert.equal(r.statusCode,200);
+  assert.equal(r.headers['Access-Control-Allow-Origin'],'capacitor://localhost');
+  assert.deepEqual(JSON.parse(r.sent.body).origin,{location:{latLng:{latitude:41.88,longitude:-87.63}}});
+  assert.equal(r.searches.length,8);
+  assert.equal(r.body.recommendations.filter(r=>r.stop).length,4);
 });

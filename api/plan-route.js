@@ -121,7 +121,7 @@ module.exports = async function handler(req, res) {
     // Only selected, explicitly projected stops cross the public boundary.
     // Short routes need no discovery.
     if (breakTargetsMinutes.length) {
-      const { candidates, diagnostics } = await discoverCandidates(route.encodedPolyline, { signal, baselineRouteDurationMinutes: route.durationMinutes });
+      const { candidates, diagnostics } = await discoverCandidates(route.encodedPolyline, { signal, baselineRouteDurationMinutes: route.durationMinutes, targetCount: breakTargetsMinutes.length });
       const avoided = new Set(body.avoidPlaceIds);
       const matching = matchTargets({ candidates: candidates.filter(candidate => !avoided.has(candidate.provenance.placeId)), breakTargetsMinutes, breakCadenceMinutes: body.breakCadenceMinutes, maxDetourMinutes: body.maxDetourMinutes });
       const enrichment = await enrichTargetPools(matching.pools, { signal });
@@ -130,6 +130,7 @@ module.exports = async function handler(req, res) {
       if (['preview', 'development'].includes(process.env.VERCEL_ENV)
         || (!process.env.VERCEL_ENV && process.env.NODE_ENV !== 'production')) {
         console.log(`Phase2A discovery: received=${diagnostics.receivedCount} candidates=${diagnostics.candidateCount} duplicates=${diagnostics.duplicateCount} rejected=${diagnostics.rejectedCount}`);
+        if (diagnostics.regionalSearchCount) console.log(`Long trip coverage: regionalSearches=${diagnostics.regionalSearchCount} regionalFailures=${diagnostics.regionalFailures}`);
         const metrics = diagnostics.routing;
         const ranges = metrics.routedCount ? ` tripMin=${metrics.tripMin.toFixed(1)} tripMax=${metrics.tripMax.toFixed(1)} detourMin=${metrics.detourMin.toFixed(1)} detourMax=${metrics.detourMax.toFixed(1)}` : '';
         console.log(`Phase2B routing: candidates=${diagnostics.candidateCount} routed=${metrics.routedCount} missing=${metrics.missingCount} inconsistent=${metrics.inconsistentCount}${ranges}`);
@@ -140,7 +141,12 @@ module.exports = async function handler(req, res) {
         const selected = selection.diagnostics;
         console.log(`Phase2E selection: targets=${selected.targets} scored=${selected.scored} eligible=${selected.eligible} dogExcluded=${selected.dogExcluded} belowFitThreshold=${selected.belowFitThreshold} selected=${selected.selected} gaps=${selected.gaps} reusedSkipped=${selected.reusedSkipped} chronologySkipped=${selected.chronologySkipped} overDetourSelected=${selected.overDetourSelected} unknownDogAccessSelected=${selected.unknownDogAccessSelected}`);
       }
-      if (!selection.diagnostics.selected && body.firstBreakMinutes === undefined) return error(422, 'NO_STOP_CANDIDATES');
+      // A long trip is still useful as an itinerary of explicit coverage gaps.
+      // Never turn a missing or failed primary search into a fabricated stop.
+      if (!selection.diagnostics.selected && body.firstBreakMinutes === undefined) {
+        if (diagnostics.regionalFailures) return error(diagnostics.regionalFailureCode === 'RATE_LIMITED' ? 429 : 502, diagnostics.regionalFailureCode);
+        if (!diagnostics.regionalSearchCount) return error(422, 'NO_STOP_CANDIDATES');
+      }
     }
     return res.status(200).json({
       route,

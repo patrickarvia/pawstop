@@ -4,7 +4,7 @@ const { enrichTargetPools } = require('../lib/target-enrichment');
 const { EnrichmentError } = require('../lib/google-enrichment');
 const { matchTargets } = require('../lib/target-matching');
 const { discoverCandidates, DiscoveryError } = require('../lib/google-discovery');
-const { routeAnchors, normalizeSegments } = require('../lib/route-windows');
+const { routeSections } = require('../lib/route-windows');
 
 const PREFERENCES = ['largeGrass', 'lowDogTraffic', 'restrooms', 'minimalDetours', 'fencedSpace', 'goodLighting', 'avoidDedicatedReliefAreas'];
 const MESSAGES = {
@@ -101,7 +101,7 @@ module.exports = async function handler(req, res) {
       headers: {
         'Content-Type': 'application/json',
         'X-Goog-Api-Key': key,
-        'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline'
+        'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.steps.staticDuration,routes.legs.steps.distanceMeters,routes.legs.steps.polyline.encodedPolyline'
       },
       body: JSON.stringify(routeInputs), signal
     });
@@ -113,26 +113,11 @@ module.exports = async function handler(req, res) {
     if (!Object.hasOwn(data, 'routes') && Object.keys(data).length === 0) return error(422, 'ROUTE_NOT_FOUND');
     if (!Array.isArray(data.routes)) return error(502, 'PROVIDER_ERROR');
     if (!data.routes.length) return error(422, 'ROUTE_NOT_FOUND');
-    let route = data.routes.map(normalizeRoute).find(Boolean);
-    if (!route) return error(502, 'PROVIDER_ERROR');
-    let breakTargetsMinutes = plannedTargets(route.durationMinutes, body.breakCadenceMinutes, body.firstBreakMinutes);
-    let segments=[];
-    const anchors=routeAnchors(route.encodedPolyline,route.durationMinutes,breakTargetsMinutes.length);
-    if (anchors.length) {
-      const segmented = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
-        method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':key,'X-Goog-FieldMask':'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.duration,routes.legs.polyline.encodedPolyline'},
-        body:JSON.stringify({...routeInputs,intermediates:anchors.map(latLng=>({location:{latLng}}))}),signal
-      });
-      if (segmented.status===429) return error(429,'RATE_LIMITED');
-      if (!segmented.ok) return error(502,'PROVIDER_ERROR');
-      const anchored=await segmented.json();
-      if(!Array.isArray(anchored?.routes)) return error(502,'PROVIDER_ERROR');
-      const normalized=anchored.routes.map(raw=>normalizeSegments(raw,route,normalizeRoute)).find(Boolean);
-      if(normalized){
-        route=normalized.route; segments=normalized.segments;
-        breakTargetsMinutes=plannedTargets(route.durationMinutes,body.breakCadenceMinutes,body.firstBreakMinutes);
-      }
-    }
+    const rawRoute = data.routes.find(raw=>normalizeRoute(raw));
+    const route = normalizeRoute(rawRoute);
+    if (!route) return error(502,'PROVIDER_ERROR');
+    const breakTargetsMinutes = plannedTargets(route.durationMinutes,body.breakCadenceMinutes,body.firstBreakMinutes);
+    const segments=routeSections(rawRoute,route,breakTargetsMinutes.length);
     let recommendations = [];
     // Only selected, explicitly projected stops cross the public boundary.
     // Short routes need no discovery.

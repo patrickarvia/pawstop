@@ -10,7 +10,7 @@ const selectable = seconds => ({ placesBody: {
 async function invoke(body=input(), response={routes:[route(46800)]}, status=200, options={}) {
   const oldFetch=global.fetch, oldKey=process.env.GOOGLE_MAPS_API_KEY;
   let called=false, sent;
-  const searches=[], details=[], verifications=[];
+  const searches=[], details=[];
   if(options.missingKey) delete process.env.GOOGLE_MAPS_API_KEY;
   else process.env.GOOGLE_MAPS_API_KEY='test-only-placeholder';
   global.fetch=async(url,init)=>{
@@ -28,15 +28,6 @@ async function invoke(body=input(), response={routes:[route(46800)]}, status=200
       const detailStatus=options.detailsStatus||200;
       return {ok:detailStatus===200,status:detailStatus,json:async()=>options.detailsBody??{id:decodeURIComponent(url.split('/').at(-1))}};
     }
-    const routeRequest=JSON.parse(init.body);
-    if (routeRequest.intermediates) {
-      verifications.push(routeRequest);
-      assert.equal(init.signal,sent.signal);
-      assert.equal(init.headers['X-Goog-FieldMask'],'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.duration,routes.legs.polyline.encodedPolyline');
-      const supplied=options.segmentedResponse?.(routeRequest);
-      const status=supplied?.status||200;
-      return {ok:status===200,status,json:async()=>supplied?.body??{routes:[]}};
-    }
     called=true;sent={url,...init};
     if(options.reject) throw new Error('private provider diagnostic');
     return {ok:status>=200&&status<300,status,json:async()=>{if(options.invalidJson) throw new Error('private provider body');return response}};
@@ -47,7 +38,7 @@ async function invoke(body=input(), response={routes:[route(46800)]}, status=200
   const publicBody=JSON.stringify(res.body??null);
   assert.ok(!publicBody.includes('test-only-placeholder'));
   assert.ok(!publicBody.includes('private provider'));
-  return {...res,called,sent,searches,details,verifications};
+  return {...res,called,sent,searches,details};
 }
 test('normalizes route and targets with real selection and partial gaps; sends only route inputs',async()=>{
   const r=await invoke(input(),undefined,200,selectable(46800));assert.equal(r.statusCode,200);
@@ -57,7 +48,7 @@ test('normalizes route and targets with real selection and partial gaps; sends o
   assert.deepEqual(r.body.recommendations.map(r=>r.targetMinutes),r.body.breakTargetsMinutes);
   assert.deepEqual(r.body.route,{durationMinutes:780,distanceMeters:1200000,encodedPolyline:'encoded-route',provider:'google',trafficAware:false});
   assert.deepEqual(JSON.parse(r.sent.body),{origin:{address:'Jersey City, NJ'},destination:{address:'Nashville, TN'},travelMode:'DRIVE',routingPreference:'TRAFFIC_UNAWARE'});
-  assert.equal(r.sent.headers['X-Goog-FieldMask'],'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline');
+  assert.equal(r.sent.headers['X-Goog-FieldMask'],'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.steps.staticDuration,routes.legs.steps.distanceMeters,routes.legs.steps.polyline.encodedPolyline');
 });
 test('short route, exact arrival boundary, fractional duration and first valid route',async()=>{
   for(const seconds of [1200,9000]){const r=await invoke(input(),{routes:[route(seconds)]});assert.deepEqual(r.body.breakTargetsMinutes,[]);assert.deepEqual(r.body.recommendations,[]);}
@@ -383,7 +374,7 @@ function syntheticPolyline(points) {
 // actual route or dog-access data. The first 4 broad queries find no eligible stop.
 const longTrip = () => ({...input(),origin:'Chicago, IL',destination:'Las Vegas, NV',breakCadenceMinutes:60});
 const crossCountryPolyline = syntheticPolyline([[41.88,-87.63],[41.58,-93.62],[41.26,-95.93],[40.82,-96.68],[39.74,-104.99],[39.05,-108.55],[38.99,-110.15],[37.10,-113.58],[36.17,-115.14]]);
-const crossCountryRoute = {routes:[{...route(90000),distanceMeters:2800000,polyline:{encodedPolyline:crossCountryPolyline}}]};
+
 const segmentPolylines = [
   syntheticPolyline([[41.88,-87.63],[41.58,-93.62],[41.26,-95.93]]),
   syntheticPolyline([[41.26,-95.93],[40.82,-96.68],[39.74,-104.99]]),
@@ -392,8 +383,7 @@ const segmentPolylines = [
 ];
 const sectionMinutes=[360,420,360,360];
 const offsets=[0,360,780,1140];
-const anchoredRoute = {routes:[{...crossCountryRoute.routes[0],legs:sectionMinutes.map((m,i)=>({duration:`${m*60}s`,polyline:{encodedPolyline:segmentPolylines[i]}}))}]};
-const segmentedResponse=()=>({body:anchoredRoute});
+const crossCountryRoute = {routes:[{...route(90000),distanceMeters:2800000,polyline:{encodedPolyline:crossCountryPolyline},legs:[{steps:sectionMinutes.map((m,i)=>({staticDuration:`${m*60}s`,distanceMeters:700000,polyline:{encodedPolyline:segmentPolylines[i]}}))}]}]};
 function localStop(query){
   const section=segmentPolylines.indexOf(query.searchAlongRouteParameters.polyline.encodedPolyline);
   if(section<0) return {places:[]};
@@ -401,11 +391,11 @@ function localStop(query){
   return {places:[{id:`section-${section}`,displayName:{text:`Fixture stop ${section}`},location:{latitude:40,longitude:-104}}],routingSummaries:[{legs:[{duration:`${localTime*60}s`},{duration:`${(sectionMinutes[section]+2-localTime)*60}s`}]}]};
 }
 
-test('Chicago–Las Vegas hourly regression: four anchored sections use real local durations and correct cumulative time',async()=>{
-  const result=await invoke(longTrip(),crossCountryRoute,200,{segmentedResponse,searchResponse:query=>({body:localStop(query)})});
+test('Chicago–Las Vegas hourly regression: four original-route sections use real local durations and correct cumulative time',async()=>{
+  const result=await invoke(longTrip(),crossCountryRoute,200,{searchResponse:query=>({body:localStop(query)})});
   assert.equal(result.statusCode,200);
-  assert.equal(result.verifications.length,1);
-  assert.equal(result.verifications[0].intermediates.length,3);
+  assert.equal(JSON.parse(result.sent.body).intermediates,undefined);
+  assert.equal(result.body.route.encodedPolyline,crossCountryPolyline);
   assert.equal(result.searches.length,8);
   for(const polyline of segmentPolylines) assert.equal(result.searches.filter(query=>query.searchAlongRouteParameters.polyline.encodedPolyline===polyline).length,2);
   assert.equal(result.body.breakTargetsMinutes.length,24);
@@ -417,8 +407,8 @@ test('Chicago–Las Vegas hourly regression: four anchored sections use real loc
   assert.equal(Object.keys(result.body).length,3);
 });
 
-test('long trip with successful segmented discovery but no qualifying stops preserves route and honest gaps',async()=>{
-  const r=await invoke(longTrip(),crossCountryRoute,200,{segmentedResponse});
+test('long trip with successful sectioned discovery but no qualifying stops preserves route and honest gaps',async()=>{
+  const r=await invoke(longTrip(),crossCountryRoute,200,{});
   assert.equal(r.statusCode,200);assert.equal(r.body.route.durationMinutes,1500);
   assert.equal(r.searches.length,8);assert.deepEqual(r.details,[]);
   assert.ok(r.body.recommendations.every(r=>r.stop===null));
@@ -426,26 +416,24 @@ test('long trip with successful segmented discovery but no qualifying stops pres
 
 test('segmented provider failure or quota exhaustion is not empty coverage',async()=>{
   for(const [status,expected] of [[429,429],[503,502]]){
-    const routeFailure=await invoke(longTrip(),crossCountryRoute,200,{segmentedResponse:()=>({status})});
-    assert.equal(routeFailure.statusCode,expected);assert.equal(routeFailure.searches.length,0);
-    const placeFailure=await invoke(longTrip(),crossCountryRoute,200,{segmentedResponse,placesStatus:status});
+    const placeFailure=await invoke(longTrip(),crossCountryRoute,200,{placesStatus:status});
     assert.equal(placeFailure.statusCode,expected);assert.equal(placeFailure.details.length,0);
   }
 });
 
 test('native precise-location variant uses the same sectioned discovery and narrow CORS',async()=>{
   const body={...longTrip(),origin:'Current location',originCoordinates:{latitude:41.88,longitude:-87.63}};
-  const r=await invoke(body,crossCountryRoute,200,{origin:'capacitor://localhost',segmentedResponse,searchResponse:query=>({body:localStop(query)})});
+  const r=await invoke(body,crossCountryRoute,200,{origin:'capacitor://localhost',searchResponse:query=>({body:localStop(query)})});
   assert.equal(r.statusCode,200);
   assert.equal(r.headers['Access-Control-Allow-Origin'],'capacitor://localhost');
-  assert.deepEqual(r.verifications[0].origin,{location:{latLng:{latitude:41.88,longitude:-87.63}}});
+  assert.deepEqual(JSON.parse(r.sent.body).origin,{location:{latLng:{latitude:41.88,longitude:-87.63}}});
   assert.equal(r.searches.length,8);
   assert.equal(r.body.recommendations.filter(r=>r.stop).length,4);
 });
 
-test('materially different anchored route falls back to the original route and four searches',async()=>{
-  const alternate={routes:[{...anchoredRoute.routes[0],distanceMeters:3500000}]};
-  const r=await invoke(longTrip(),crossCountryRoute,200,{segmentedResponse:()=>({body:alternate}),searchResponse:()=>({body:{places:[]}})});
+test('malformed step timing or missing geometry falls back to the standard four full-route searches',async()=>{
+  const malformed=structuredClone(crossCountryRoute);malformed.routes[0].legs[0].steps[0].staticDuration='12s';
+  const r=await invoke(longTrip(),malformed);
   assert.equal(r.statusCode,422);assert.equal(r.searches.length,4);
   assert.ok(r.searches.every(q=>q.searchAlongRouteParameters.polyline.encodedPolyline===crossCountryPolyline));
 });

@@ -473,6 +473,9 @@ function renderStops(){
   const route=routePlan.route;
   $("routeMetrics").textContent=`${formatMinutes(route.durationMinutes)} driving · ${(route.distanceMeters/1609.344).toLocaleString(undefined,{maximumFractionDigits:0})} miles · Traffic not included`;
   $("routeLogic").textContent="Pawstop looks for real stops near each planned break, then weighs timing, detour, and the preferences it can verify. If no strong option is found, Pawstop leaves that break open rather than forcing a poor match.";
+  if (routePlan.recommendations.length && !routePlan.recommendations.some(({stop})=>validPublicStop(stop))) {
+    $("routeLogic").textContent="Driving route found, but no stops met the current timing and fit requirements. These planned breaks are open, not verified stops. Consider stopping sooner if your dog needs a break.";
+  }
   if ($("skipStop")) $("skipStop").disabled=!routePlan.recommendations.some(({stop})=>stop?.provenance?.placeId);
   $("stops").innerHTML=routePlan.recommendations.map(renderRecommendation).join("")||'<article class="stop"><h3>No planned breaks before arrival</h3><p class="meta">This route is within your selected break cadence. Stop whenever your dog needs a break.</p></article>';
 }

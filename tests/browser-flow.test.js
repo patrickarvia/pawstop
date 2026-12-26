@@ -26,6 +26,7 @@ test('planner awaits real route, renders gaps only, and urgent demo still works'
   resolve();await done;
   assert.equal(sent.destination,'Boston, MA');assert.equal(sent.lifeStage,'puppy');
   assert.match(b.element('routeMetrics').textContent,/5h 10m.*217 miles/);
+  assert.match(b.element('routeLogic').textContent,/Driving route found, but no stops/);
   assert.match(b.element('stops').innerHTML,/PLANNED BREAK 2/);assert.doesNotMatch(b.element('stops').innerHTML,/Hess|Chicago|Navigate|MATCH/);
   b.element('backBtn').onclick();assert.equal(b.element('planner').classList.contains('hidden'),false);
   b.element('plannerDemo').onclick();assert.equal(b.element('urgent').classList.contains('hidden'),false);assert.match(b.element('urgentTitle').textContent,/Demo/);

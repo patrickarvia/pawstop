@@ -4,6 +4,7 @@ const { enrichTargetPools } = require('../lib/target-enrichment');
 const { EnrichmentError } = require('../lib/google-enrichment');
 const { matchTargets } = require('../lib/target-matching');
 const { discoverCandidates, DiscoveryError } = require('../lib/google-discovery');
+const { routeSections } = require('../lib/route-windows');
 
 const PREFERENCES = ['largeGrass', 'lowDogTraffic', 'restrooms', 'minimalDetours', 'fencedSpace', 'goodLighting', 'avoidDedicatedReliefAreas'];
 const MESSAGES = {
@@ -88,23 +89,21 @@ module.exports = async function handler(req, res) {
   try {
     // Share the existing request budget across routing, discovery, and enrichment.
     const signal = AbortSignal.timeout(15000);
+    const routeInputs = {
+      origin: body.originCoordinates
+        ? { location: { latLng: { latitude: body.originCoordinates.latitude, longitude: body.originCoordinates.longitude } } }
+        : body.originPlaceId ? { placeId: body.originPlaceId } : { address: body.origin.trim() },
+      destination: body.destinationPlaceId ? { placeId: body.destinationPlaceId } : { address: body.destination.trim() },
+      travelMode: 'DRIVE', routingPreference: 'TRAFFIC_UNAWARE'
+    };
     const response = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Goog-Api-Key': key,
-        'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline'
+        'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.steps.staticDuration,routes.legs.steps.distanceMeters,routes.legs.steps.polyline.encodedPolyline'
       },
-      body: JSON.stringify({
-        origin: body.originCoordinates
-          ? { location: { latLng: { latitude: body.originCoordinates.latitude, longitude: body.originCoordinates.longitude } } }
-          : body.originPlaceId ? { placeId: body.originPlaceId } : { address: body.origin.trim() },
-        destination: body.destinationPlaceId ? { placeId: body.destinationPlaceId } : { address: body.destination.trim() },
-        travelMode: 'DRIVE',
-        // Temporary Phase 1 choice; the final V2.2 traffic mode remains open.
-        routingPreference: 'TRAFFIC_UNAWARE'
-      }),
-      signal
+      body: JSON.stringify(routeInputs), signal
     });
     if (response.status === 429) return error(429, 'RATE_LIMITED');
     if (!response.ok) return error(502, 'PROVIDER_ERROR');
@@ -114,14 +113,16 @@ module.exports = async function handler(req, res) {
     if (!Object.hasOwn(data, 'routes') && Object.keys(data).length === 0) return error(422, 'ROUTE_NOT_FOUND');
     if (!Array.isArray(data.routes)) return error(502, 'PROVIDER_ERROR');
     if (!data.routes.length) return error(422, 'ROUTE_NOT_FOUND');
-    const route = data.routes.map(normalizeRoute).find(Boolean);
-    if (!route) return error(502, 'PROVIDER_ERROR');
-    const breakTargetsMinutes = plannedTargets(route.durationMinutes, body.breakCadenceMinutes, body.firstBreakMinutes);
+    const rawRoute = data.routes.find(raw=>normalizeRoute(raw));
+    const route = normalizeRoute(rawRoute);
+    if (!route) return error(502,'PROVIDER_ERROR');
+    const breakTargetsMinutes = plannedTargets(route.durationMinutes,body.breakCadenceMinutes,body.firstBreakMinutes);
+    const segments=routeSections(rawRoute,route,breakTargetsMinutes.length);
     let recommendations = [];
     // Only selected, explicitly projected stops cross the public boundary.
     // Short routes need no discovery.
     if (breakTargetsMinutes.length) {
-      const { candidates, diagnostics } = await discoverCandidates(route.encodedPolyline, { signal, baselineRouteDurationMinutes: route.durationMinutes });
+      const { candidates, diagnostics } = await discoverCandidates(route.encodedPolyline, { signal, baselineRouteDurationMinutes: route.durationMinutes, segments });
       const avoided = new Set(body.avoidPlaceIds);
       const matching = matchTargets({ candidates: candidates.filter(candidate => !avoided.has(candidate.provenance.placeId)), breakTargetsMinutes, breakCadenceMinutes: body.breakCadenceMinutes, maxDetourMinutes: body.maxDetourMinutes });
       const enrichment = await enrichTargetPools(matching.pools, { signal });
@@ -130,6 +131,7 @@ module.exports = async function handler(req, res) {
       if (['preview', 'development'].includes(process.env.VERCEL_ENV)
         || (!process.env.VERCEL_ENV && process.env.NODE_ENV !== 'production')) {
         console.log(`Phase2A discovery: received=${diagnostics.receivedCount} candidates=${diagnostics.candidateCount} duplicates=${diagnostics.duplicateCount} rejected=${diagnostics.rejectedCount}`);
+        if (diagnostics.segmentCount) console.log(`Long trip coverage: segments=${diagnostics.segmentCount} segmentedSearches=${diagnostics.segmentedSearchCount}`);
         const metrics = diagnostics.routing;
         const ranges = metrics.routedCount ? ` tripMin=${metrics.tripMin.toFixed(1)} tripMax=${metrics.tripMax.toFixed(1)} detourMin=${metrics.detourMin.toFixed(1)} detourMax=${metrics.detourMax.toFixed(1)}` : '';
         console.log(`Phase2B routing: candidates=${diagnostics.candidateCount} routed=${metrics.routedCount} missing=${metrics.missingCount} inconsistent=${metrics.inconsistentCount}${ranges}`);
@@ -140,7 +142,11 @@ module.exports = async function handler(req, res) {
         const selected = selection.diagnostics;
         console.log(`Phase2E selection: targets=${selected.targets} scored=${selected.scored} eligible=${selected.eligible} dogExcluded=${selected.dogExcluded} belowFitThreshold=${selected.belowFitThreshold} selected=${selected.selected} gaps=${selected.gaps} reusedSkipped=${selected.reusedSkipped} chronologySkipped=${selected.chronologySkipped} overDetourSelected=${selected.overDetourSelected} unknownDogAccessSelected=${selected.unknownDogAccessSelected}`);
       }
-      if (!selection.diagnostics.selected && body.firstBreakMinutes === undefined) return error(422, 'NO_STOP_CANDIDATES');
+      // A long trip is still useful as an itinerary of explicit coverage gaps.
+      // Never turn a missing or failed primary search into a fabricated stop.
+      if (!selection.diagnostics.selected && body.firstBreakMinutes === undefined) {
+        if (!segments.length) return error(422, 'NO_STOP_CANDIDATES');
+      }
     }
     return res.status(200).json({
       route,
